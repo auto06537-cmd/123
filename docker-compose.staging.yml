@@ -1,0 +1,25 @@
+# Example staging deployment with persistent local SQLite volume (/data).
+# Supply real secrets via host secret manager or an untracked staging env file (never commit secrets).
+services:
+  timetable-staging:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - timetable_staging_data:/data
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "file:/data/staging-qa.db"
+      APP_ORIGIN: "${APP_ORIGIN}"
+      JWT_SECRET: "${JWT_SECRET}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      MAIL_WEBHOOK_URL: "${MAIL_WEBHOOK_URL:-}"
+      MAIL_FROM: "${MAIL_FROM:-}"
+      MAIL_API_KEY: "${MAIL_API_KEY:-}"
+      TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-}"
+      TRUSTED_PROXY_HEADER: "${TRUSTED_PROXY_HEADER:-x-forwarded-for}"
+
+volumes:
+  timetable_staging_data:

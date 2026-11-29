@@ -1,0 +1,77 @@
+# รายงานเปิดและตรวจรับ Staging Pilot — Automated Timetable Management System
+
+- **วันที่ทดสอบ:** 29 พฤศจิกายน 2569
+- **Branch / Commit ฐาน:** `codex/setup-development` @ `199bf323a826fb53787984bf5aca8d9ea13bdcad` (`199bf32`)
+- **Branch งาน staging:** `codex/staging-pilot`
+- **URL Staging จริง (HTTPS):** **ยังไม่มีโฮสต์ทดสอบที่ได้รับอนุญาต** (ทดสอบรอบนี้บน production build `next start` ที่ `http://localhost:3108` + ฐาน SQLite QA แยกชั่วคราว โดยไม่แตะฐานจริง, `.env.local` หรือ `localhost:3104`)
+
+---
+
+## 1. สถานะโฮสต์และทางเลือกสำหรับ Staging / Production (รองรับ SQLite ถาวร)
+
+จากการตรวจเครื่องและ repository ไม่พบ CLI/สิทธิ์โฮสต์ที่เชื่อมต่อไว้ (`fly`, `railway`, `render`, `vercel`, `gcloud` ยังไม่ได้ตั้งค่า) และ `.env.local` มีเฉพาะ `APP_ORIGIN` แบบ loopback จึงยังไม่ได้ซื้อบริการหรือเปิดโฮสต์ที่มีค่าใช้จ่ายเอง
+
+### ทางเลือกโฮสต์ที่รองรับ Persistent Local Volume สำหรับ SQLite (งบ ~300–500 บาท/เดือน)
+
+| ทางเลือก | สเปกแนะนำ | ค่าใช้จ่ายโดยประมาณ | ข้อดี / ข้อควรระวัง |
+| --- | --- | --- | --- |
+| **1. VPS + Docker + Caddy (แนะนำ)** (เช่น AWS Lightsail, DigitalOcean Droplet, Hetzner) | 1–2 vCPU, RAM 1–2 GB, SSD 25–40 GB | **~175–420 บาท/เดือน** (\$5–\$12/เดือน) | Disk ถาวรอยู่กับเครื่องโดยตรง เหมาะกับ SQLite WAL ที่สุด, ตั้ง cron `VACUUM INTO` รายวัน/รายชั่วโมงได้อิสระ, Caddy ออก HTTPS ฟรีอัตโนมัติ |
+| **2. Fly.io (Single Machine + Volume)** | shared-cpu-1x (512 MB–1 GB) + Persistent Volume 1–3 GB | **~180–280 บาท/เดือน** (\$5–\$8/เดือน) | มี HTTPS + secret manager ในตัว deploy จาก `Dockerfile` ได้ทันที — ต้องจำกัด **1 instance เท่านั้น** |
+| **3. Render (Starter + Persistent Disk)** | Starter Web Service + Persistent Disk 1 GB | **~255 บาท/เดือน** (\$7.25/เดือน) | ตั้งค่าง่ายผ่านหน้าเว็บ มี HTTPS + secret manager — ต้องใช้ **1 instance เท่านั้น** |
+
+> **ข้อห้าม:** ห้าม deploy SQLite บน Serverless ที่ไม่มี persistent local disk (เช่น Vercel, Netlify) หรือ container หลาย replica ที่แชร์ NFS เพราะเสี่ยง lock และไฟล์ฐานข้อมูลเสียหาย
+
+พร้อมเตรียม `Dockerfile` และ `docker-compose.staging.yml` ที่ผูก volume ถาวร `/data` (`DATABASE_URL="file:/data/staging-qa.db"`) ไว้ใน branch นี้แล้วเพื่อให้ deploy ได้ทันทีหลังอนุมัติโฮสต์
+
+---
+
+## 2. สิ่งที่ต้องให้เจ้าของบัญชีดำเนินการ (รายการเดียว — ห้ามส่งค่าลับในแชท)
+
+ให้เจ้าของบัญชีกรอกค่าลับลงใน **Secret Manager ของโฮสต์โดยตรง** (ห้ามส่งรหัสผ่านหรือค่าลับผ่านแชท):
+
+1. **อนุมัติและสร้างโฮสต์ Staging (HTTPS)** พร้อม Persistent Local Volume แยกจาก Production และแจ้ง URL staging (`https://<staging-host>`)
+2. **ตั้งค่า Google Cloud OAuth (เข้าหน้า Google Cloud Console ด้วยบัญชีเจ้าของ):**
+   - สร้าง OAuth 2.0 Client ID ประเภท **Web application**
+   - เพิ่ม Authorized redirect URI: `https://<staging-host>/api/auth/google/callback`
+   - เพิ่มอีเมลบัญชี QA ที่จะใช้ทดสอบใน Test Users (กรณีแอปยังอยู่ในโหมด Testing)
+   - นำ `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` ใส่ใน Secret Manager ของโฮสต์
+3. **ตั้งค่าผู้ให้บริการส่งเมล (เข้าหน้าผู้ให้บริการด้วยบัญชีเจ้าของ):**
+   - เตรียม HTTPS webhook endpoint ที่รับ JSON payload ของ `lib/mail.ts` และตอบ `2xx` โดยไม่ redirect
+   - นำ `MAIL_WEBHOOK_URL`, `MAIL_FROM` และ `MAIL_API_KEY` (ถ้ามี) ใส่ใน Secret Manager ของโฮสต์
+   - เตรียมกล่องอีเมล QA ที่เปิดอ่านได้จริง
+4. **ตั้งค่าตัวแปรสภาพแวดล้อมบนโฮสต์ Staging:**
+   - `APP_ORIGIN="https://<staging-host>"`
+   - `DATABASE_URL="file:/data/staging-qa.db"` (ฐาน QA แยกจากฐานจริง)
+   - `JWT_SECRET="<random-64-hex>"`
+   - หลัง deploy ให้รัน `npx prisma migrate deploy` กับฐาน QA และรัน `node scripts/staging-preflight.cjs https://<staging-host>` (จาก `codex/staging-preflight` commit `61cd439`)
+
+---
+
+## 3. ผลตรวจรับรอบนี้ (แยกผลจำลองออกจากสิ่งที่รอ Staging จริง)
+
+### 3.1 ผล `staging-preflight.cjs` (`http://127.0.0.1:3108 --allow-local`)
+- `PASS` หน้าเข้าสู่ระบบ — `HTTP 200`
+- `PASS` หน้าสมัครด้วยอีเมลพร้อมรับคำขอ — พบฟอร์มสมัครบัญชี (`HTTP 200`)
+- `PASS` หน้าอ่านตารางเผยแพร่ปฏิเสธคำขอที่ยังไม่ได้เข้าสู่ระบบ — `HTTP 401`
+- `FAIL` เริ่ม Google Sign-In และส่ง callback ตรงกับ origin — `HTTP 503` *(คาดการณ์ไว้แล้วเนื่องจากยังไม่ได้ตั้งค่า `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` จริง)*
+
+### 3.2 สรุปผลตรวจรับรายข้อ
+
+| หัวข้อ | สถานะ | วิธีทดสอบ / หลักฐาน |
+| --- | --- | --- |
+| **ฐาน SQLite QA + Migration + FK** | **ผ่าน (ฐานจำลอง)** | `npx prisma migrate deploy` บนฐาน QA แยกผ่าน, `PRAGMA foreign_key_check = 0` |
+| **คงข้อมูลหลังรีสตาร์ตบริการ** | **ผ่าน (ฐานจำลอง)** | หยุดและเปิด `next start -p 3108` ใหม่บนฐาน QA เดิม — ฉบับเผยแพร่ v1, Viewer (4 คาบ) และครู (2 คาบ) ยังอ่านได้ครบ (`200`) |
+| **สมัครด้วยอีเมล + ตั้งรหัสผ่าน + ปฏิเสธลิงก์ซ้ำ** | **ผ่าน (mock webhook 202 — ยังไม่ใช่อีเมลกล่องจริง)** | ส่งคำขอ `/api/auth/register` (`202`) → mock HTTP webhook รับลิงก์ → เปิดหน้าตั้งรหัสผ่านใน Chrome → ตั้งรหัสผ่าน → เข้า `/api/workspaces` (`200`) → ออก (`401`) → เข้ากลับ (`200`) → ใช้ลิงก์เดิมซ้ำถูกปฏิเสธ **`409`** (และยืนยันว่าถ้าไม่ตั้ง `MAIL_WEBHOOK_URL` บน production build ระบบคืน `503`) |
+| **นำเข้า Excel + จัดตาราง (Legacy Admin)** | **ผ่าน (ฐานจำลอง)** | Legacy Admin รัน `/api/import` (preview + confirm) และ `/api/generate-all` (`usePairing: true`) ผ่านสมบูรณ์ (`200`) |
+| **ย้ายคาบร่วมแบบดูผลก่อนยืนยัน + เผยแพร่ (Owner)** | **ผ่าน (ฐานจำลอง)** | Owner เรียก `/api/schedules/replan/preview` → `confirm` (strategy `DIRECT`) → เผยแพร่ v1 (`200`) |
+| **แยกสิทธิ์ Editor / Viewer / Teacher + Excel + PDF ภาษาไทย (Chrome จริง)** | **ผ่าน (ฐานจำลอง)** | **Editor:** เปิด `/publications` ไม่เห็นปุ่มเผยแพร่ และยิง publish ได้ `403`; **Viewer:** เข้า `/publications` ถูกส่งไป `/published-timetable`, ดาวน์โหลด Excel (4 แถว) + บันทึก PDF ภาษาไทยจริง (`97,200 bytes`, 1 หน้า), publish ได้ `403`; **Teacher:** เข้า `/publications` ถูกส่งไป `/published-timetable`, เห็นเฉพาะ 2 คาบร่วมของตน, ดาวน์โหลด Excel (2 แถว) + บันทึก PDF ภาษาไทยจริง (`89,078 bytes`, 1 หน้า), ขอของครูอื่น/ขอทั้งชุดงานได้ `403` |
+| **ซ้อมกู้ Backup ของ Staging ลง SQLite ไฟล์ใหม่ + เปิดผ่านเว็บ** | **ผ่าน (ฐานจำลอง)** | `VACUUM INTO` (`409,600 bytes`, **`45.18 ms`**) → กู้ลงไฟล์ใหม่ (**`3.26 ms`**) → ตรวจ `PRAGMA integrity_check = ok`, `foreign_key_check = 0` (**`8.87 ms`**) → สตาร์ต `next start` ชี้ไฟล์ที่กู้คืนแล้ว Viewer และครูเปิดอ่านฉบับเผยแพร่ v1 ได้ (`200`) |
+| **สมัครด้วยอีเมลเข้ากล่องจริง (Mail Provider จริง)** | **ยังไม่ได้ทดสอบ** | รอ URL staging HTTPS + ตั้งค่า Mail Provider จริง + กล่องอีเมล QA จริง |
+| **Google Sign-In ด้วยบัญชีจริง (เจ้าของกรอกเอง)** | **ยังไม่ได้ทดสอบ** | รอ URL staging HTTPS + ตั้งค่า Google Cloud OAuth + เจ้าของบัญชี QA ลงชื่อเข้าใช้เอง |
+| **ยืนยัน Deploy บนโฮสต์ HTTPS จริง** | **ยังไม่ได้ทดสอบ** | รออนุมัติโฮสต์ที่มี Persistent Local Volume สำหรับ SQLite |
+
+### 3.3 ข้อค้นพบสำคัญจากการทดสอบ Staging Pilot (ควรแก้ก่อนเปิด Pilot บัญชี Google/Email)
+
+- **พบว่า `app/api/import/route.ts` และ `app/api/generate-all/route.ts` ยังใช้ `denyUnlessAdmin(req)` (`admin_session` เท่านั้น):**
+  - เมื่อบัญชี **Owner** ที่เข้าสู่ระบบด้วย Google/Email (`user_session`) เรียก `POST /api/import` จะได้ **`401`** (ขณะที่ Legacy Admin ที่ล็อกอินด้วย `admin_session` ใช้งานได้ `200`)
+  - **คำแนะนำ:** ก่อนเปิดให้ Owner บัญชี Google/Email ใช้งานนำเข้าและจัดตารางจริงบน staging ควรปรับ route ธุรกิจชุดเดิมที่ยังเรียก `denyUnlessAdmin` ให้ใช้ `authorizeWorkspaceAccess(req, "workspace:write")` (เพื่อเปิดให้ Owner/Editor และ Legacy Admin ใช้งานร่วมกันได้อย่างปลอดภัยโดยยังคงปฏิเสธ Viewer/Teacher/Outsider)
