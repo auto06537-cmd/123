@@ -1,12 +1,24 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
 
-  const { type, rows } = await req.json();
+  let body: unknown;
+  try {
+    body = await readJsonBody(req, 5 * 1024 * 1024);
+  } catch (error) {
+    return error instanceof RequestBodyError
+      ? NextResponse.json({ error: error.message }, { status: error.status })
+      : NextResponse.json({ error: "อ่านข้อมูลไม่ได้" }, { status: 400 });
+  }
+  if (typeof body !== "object" || body === null || !("type" in body) || !("rows" in body)) {
+    return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+  }
+  const { type, rows } = body;
 
   if (!type || !rows || !Array.isArray(rows)) {
     return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
@@ -33,9 +45,9 @@ export async function POST(req: NextRequest) {
             },
           });
           results.success++;
-        } catch (e) {
+        } catch {
           results.error++;
-          results.errors.push(`${row.code}: ${String(e).slice(0, 80)}`);
+          results.errors.push(`${row.code}: บันทึกแถวนี้ไม่ได้`);
         }
       }
     }
@@ -58,9 +70,9 @@ export async function POST(req: NextRequest) {
             },
           });
           results.success++;
-        } catch (e) {
+        } catch {
           results.error++;
-          results.errors.push(`${row.name}: ${String(e).slice(0, 80)}`);
+          results.errors.push(`${row.name}: บันทึกแถวนี้ไม่ได้`);
         }
       }
     }
@@ -74,9 +86,9 @@ export async function POST(req: NextRequest) {
             create: { name: String(row.name).trim(), capacity: Number(row.capacity) || 40 },
           });
           results.success++;
-        } catch (e) {
+        } catch {
           results.error++;
-          results.errors.push(`${row.name}: ${String(e).slice(0, 80)}`);
+          results.errors.push(`${row.name}: บันทึกแถวนี้ไม่ได้`);
         }
       }
     }
@@ -112,9 +124,9 @@ export async function POST(req: NextRequest) {
             }
           }
           results.success++;
-        } catch (e) {
+        } catch {
           results.error++;
-          results.errors.push(`${row.code}: ${String(e).slice(0, 80)}`);
+          results.errors.push(`${row.code}: บันทึกแถวนี้ไม่ได้`);
         }
       }
     }
@@ -123,8 +135,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ประเภทข้อมูลไม่รองรับ" }, { status: 400 });
     }
 
-  } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "นำเข้าข้อมูลไม่ได้ในขณะนี้" }, { status: 500 });
   }
 
   return NextResponse.json(results);

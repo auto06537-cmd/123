@@ -6,6 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --test \"app/**/*.test.cjs\" \"lib/**/*.test.cjs\" \"prisma/**/*.test.cjs\"",
+    "typecheck": "tsc --noEmit --incremental false",
+    "check": "npm run typecheck && npm test",
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "db:seed": "ts-node prisma/seed.ts"
