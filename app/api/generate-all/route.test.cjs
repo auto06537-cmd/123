@@ -13,15 +13,15 @@ const source = readFileSync(__filename.replace(/\.test\.cjs$/, ".ts"), "utf8")
 function fixture(groupSpecs, options = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(`
-    CREATE TABLE ClassGroup (id INTEGER PRIMARY KEY, name TEXT, year INTEGER, pairKey TEXT);
-    CREATE TABLE Schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, classGroupId INTEGER, pairKey TEXT);
+    CREATE TABLE ClassGroup (id INTEGER PRIMARY KEY, name TEXT, year INTEGER, pairKey TEXT, internshipMode TEXT);
+    CREATE TABLE Schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, classGroupId INTEGER, pairKey TEXT, internshipMode TEXT);
     CREATE TABLE ScheduleGroup (scheduleId INTEGER, classGroupId INTEGER);
   `);
-  const insertGroup = db.prepare("INSERT INTO ClassGroup VALUES (?, ?, ?, ?)");
-  groupSpecs.forEach((group, index) => insertGroup.run(index + 1, group.name, group.year ?? 1, group.pairKey ?? null));
+  const insertGroup = db.prepare("INSERT INTO ClassGroup VALUES (?, ?, ?, ?, ?)");
+  groupSpecs.forEach((group, index) => insertGroup.run(index + 1, group.name, group.year ?? 1, group.pairKey ?? null, group.internshipMode ?? null));
 
   const all = (sql) => db.prepare(sql).all();
-  const groups = () => db.prepare("SELECT id, name, year, pairKey FROM ClassGroup ORDER BY year, name, id").all();
+  const groups = () => db.prepare("SELECT id, name, year, pairKey, internshipMode FROM ClassGroup ORDER BY year, name, id").all();
   const insertPlan = (plan) => {
     const saved = new Set();
     for (const [groupId, rows] of plan) {
@@ -75,6 +75,7 @@ function fixture(groupSpecs, options = {}) {
     if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
     if (name === "@/lib/scheduler") return scheduler;
     if (name === "@/lib/schedule-seed") return generationSeed;
+    if (name === "@/lib/school-calendar") return require("../../../lib/school-calendar.ts");
     if (name === "../schedules/data") return {
       isObject: (value) => value !== null && typeof value === "object" && !Array.isArray(value),
       positiveInt: (value) => Number.isInteger(value) && value > 0 ? value : undefined,
@@ -248,4 +249,14 @@ test("rejects malformed seed values before scheduling", async t => {
     assert.equal((await POST(req({ year: 1, seed }))).status, 400);
   }
   assert.deepEqual(seenSeeds, []);
+});
+
+test("bulk generation skips internship groups and can still schedule their former pair mate", async t => {
+  const { POST, db, all } = fixture([{name:"A",pairKey:"P",internshipMode:"BLOCK"},{name:"B",pairKey:"P"}]);
+  t.after(() => db.close());
+  const response = await POST(req({year:1, usePairing:true}));
+  assert.equal(response.status,200);
+  assert.equal(response.body.results[0].skipped,true);
+  assert.equal(response.body.results[1].success,true);
+  assert.equal(all("SELECT classGroupId FROM Schedule")[0].classGroupId, 2);
 });

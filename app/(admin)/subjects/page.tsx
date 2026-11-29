@@ -8,12 +8,13 @@ interface Subject {
   name: string;
   periodsPerWeek: number;
   isCommon: boolean;
+  subjectType?: string;
   eligibleYears?: { year: number }[];
 }
 
 export default function SubjectsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [form, setForm] = useState({ code: "", name: "", periodsPerWeek: "", isCommon: false });
+  const [form, setForm] = useState({ code: "", name: "", periodsPerWeek: "", isCommon: false, subjectType: "REGULAR" });
   const [eligibleYears, setEligibleYears] = useState<number[]>([]);
   const [saveError, setSaveError] = useState("");
   const [editId, setEditId] = useState<number | null>(null);
@@ -37,7 +38,7 @@ export default function SubjectsPage() {
         const data = await response.json();
         throw new Error(data.error);
       }
-      setForm({ code: "", name: "", periodsPerWeek: "", isCommon: false });
+      setForm({ code: "", name: "", periodsPerWeek: "", isCommon: false, subjectType: "REGULAR" });
       setEligibleYears([]);
       setEditId(null);
       load();
@@ -67,7 +68,7 @@ export default function SubjectsPage() {
     setEditId(s.id);
     setEligibleYears(s.eligibleYears?.map(rule => rule.year) ?? []);
     setSaveError("");
-    setForm({ code: s.code, name: s.name, periodsPerWeek: String(s.periodsPerWeek), isCommon: s.isCommon });
+    setForm({ code: s.code, name: s.name, periodsPerWeek: String(s.periodsPerWeek), isCommon: s.isCommon, subjectType: s.subjectType === "INTERNSHIP" ? "INTERNSHIP" : "REGULAR" });
   };
 
   return (
@@ -109,20 +110,7 @@ export default function SubjectsPage() {
         {/* เลือกประเภทวิชา */}
         <div className="mb-4">
           <label className="text-xs text-gray-500 mb-2 block">ประเภทวิชา</label>
-          <fieldset className="my-4" disabled={loading}>
-          <legend className="text-sm font-medium text-gray-700">ชั้นปีที่เปิดให้เรียน</legend>
-          <p className="mb-2 text-xs text-gray-600">เว้นว่างได้หากเปิดให้ทุกชั้นปี</p>
-          <div className="flex flex-wrap gap-4 text-sm">
-            {[1, 2, 3].map(year => (
-              <label key={year} className="flex items-center gap-2">
-                <input type="checkbox" checked={eligibleYears.includes(year)}
-                  onChange={event => setEligibleYears(event.target.checked ? [...eligibleYears, year] : eligibleYears.filter(item => item !== year))} />
-                ปวช.{year}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="flex gap-2">
+          <div className="flex gap-2">
             <button type="button" onClick={() => setForm({ ...form, isCommon: false })}
               className={`px-4 py-2 rounded-lg text-sm border transition-colors ${
                 !form.isCommon ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300"
@@ -138,6 +126,11 @@ export default function SubjectsPage() {
           </div>
         </div>
 
+        <label className="mb-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={form.subjectType === "INTERNSHIP"} disabled={loading}
+            onChange={event => setForm({ ...form, subjectType: event.target.checked ? "INTERNSHIP" : "REGULAR" })} />
+          เป็นวิชาฝึกงาน
+        </label>
         <fieldset className="my-4" disabled={loading}>
           <legend className="text-sm font-medium text-gray-700">ชั้นปีที่เปิดให้เรียน</legend>
           <p className="mb-2 text-xs text-gray-600">เว้นว่างได้หากเปิดให้ทุกชั้นปี</p>
@@ -157,7 +150,7 @@ export default function SubjectsPage() {
             {loading ? "กำลังบันทึก..." : editId ? "บันทึก" : "เพิ่มวิชา"}
           </button>
           {editId && (
-            <button onClick={() => { setEditId(null); setEligibleYears([]); setSaveError(""); setForm({ code: "", name: "", periodsPerWeek: "", isCommon: false }); }}
+            <button onClick={() => { setEditId(null); setEligibleYears([]); setSaveError(""); setForm({ code: "", name: "", periodsPerWeek: "", isCommon: false, subjectType: "REGULAR" }); }}
               className="px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">
               ยกเลิก
             </button>
@@ -185,7 +178,7 @@ export default function SubjectsPage() {
               <tr key={s.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                 <td className="px-5 py-3 font-mono text-indigo-600 text-xs">{s.code}</td>
                 <td className="px-5 py-3 text-gray-800">
-                  {s.name}
+                  {s.name}{s.subjectType === "INTERNSHIP" ? " · ฝึกงาน" : ""}
                   <span className="block text-xs text-gray-500">
                     {s.eligibleYears?.length ? s.eligibleYears.map(rule => `ปวช.${rule.year}`).join(", ") : "ทุกชั้นปี"}
                   </span>

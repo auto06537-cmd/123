@@ -1,3 +1,4 @@
+import { isWeeklyClosed, noClassroomTimetable } from "@/lib/school-calendar";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBusinessWorkspace } from "@/lib/workspace-session";
@@ -23,10 +24,13 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   }
 
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.schedule.findUnique({ where: { id }, include: { groups: true } });
+    const existing = await tx.schedule.findUnique({ where: { id }, include: { groups: true, subject: { select: { subjectType: true } } } });
     if (!existing) return NextResponse.json({ error: "ไม่พบข้อมูล" }, { status: 404 });
     if (existing.isLocked) return NextResponse.json({ error: "คาบนี้ถูกล็อก" }, { status: 409 });
 
+    if (existing.subject?.subjectType === "INTERNSHIP") {
+      return NextResponse.json({ error: "วิชาฝึกงานไม่สามารถย้ายเข้าคาบเรียนในห้องได้" }, { status: 409 });
+    }
     const period = await tx.period.findUnique({ where: { id: periodId } });
     const room = await tx.room.findUnique({ where: { id: roomId } });
     if (!period || period.isLunch || !room) {
@@ -47,9 +51,11 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       },
     });
     const lock = await tx.lockedSlot.findFirst({ where: { ...time, classGroupId: { in: groupIds } } });
-    const late = await tx.classGroup.findFirst({
-      where: { id: { in: groupIds }, maxEndPeriod: { lt: period.periodNo } },
-    });
+    const scheduledGroups = await tx.classGroup.findMany({ where: { id: { in: groupIds } } });
+    const late = scheduledGroups.some(group => group.maxEndPeriod != null && group.maxEndPeriod < period.periodNo);
+    if (scheduledGroups.some(group => noClassroomTimetable(group) || isWeeklyClosed(group, dayOfWeek))) {
+      return NextResponse.json({ error: "กลุ่มเรียนมีวันหยุดหรืออยู่ระหว่างฝึกงาน" }, { status: 409 });
+    }
     if (conflict || lock || late) {
       return NextResponse.json({ error: "คาบนี้ชนตารางครู ห้อง กลุ่มเรียน หรือข้อจำกัดของกลุ่ม" }, { status: 409 });
     }

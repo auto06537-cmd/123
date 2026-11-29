@@ -1,5 +1,6 @@
 "use client";
 import { MAX_GENERATION_SEED, parseGenerationSeed } from "@/lib/schedule-seed";
+import { calendarNote, isMonday, noClassroomTimetable, type CalendarPolicy } from "@/lib/school-calendar";
 import { workspaceFetch } from "@/lib/workspace-fetch";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -10,7 +11,7 @@ import {
   type GenerateAllView,
 } from "@/lib/generate-all-response";
 
-interface ClassGroup { id: number; name: string; year: number; }
+interface ClassGroup extends CalendarPolicy { id: number; name: string; year: number; }
 interface Period { id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean; }
 interface Schedule {
   id: number; dayOfWeek: number; isLocked: boolean;
@@ -36,6 +37,7 @@ export default function SchedulesPage() {
   const [periods, setPeriods] = useState<Period[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
+  const [week, setWeek] = useState("");
   const [seedInput, setSeedInput] = useState("");
   const [lastSeed, setLastSeed] = useState<number>();
   const seed = /^\d+$/.test(seedInput) ? parseGenerationSeed(Number(seedInput)) : undefined;
@@ -135,7 +137,8 @@ export default function SchedulesPage() {
         const count = typeof payload.count === "number" && Number.isSafeInteger(payload.count) && payload.count >= 0
           ? payload.count
           : undefined;
-        setMsg(count === undefined ? "✅ จัดตารางสำเร็จ" : `✅ จัดตารางสำเร็จ ${count} คาบ`);
+        if (payload.skipped === true) setMsg("✅ กลุ่มฝึกงานเต็มภาค งดจัดตารางเรียน");
+        else setMsg(count === undefined ? "✅ จัดตารางสำเร็จ" : `✅ จัดตารางสำเร็จ ${count} คาบ`);
         if (Array.isArray(payload.schedules)) setSchedules(payload.schedules);
       }
     } catch {
@@ -204,6 +207,8 @@ export default function SchedulesPage() {
     }
   });
 
+  const activeGroup = groups.find(group => group.id === selectedGroup);
+  const noteForDay = (day: number) => activeGroup ? calendarNote(activeGroup, day, week) : "";
   const getCell = (day: number, periodId: number) =>
     schedules.find((s) => s.dayOfWeek === day && s.period.id === periodId);
 
@@ -224,7 +229,7 @@ export default function SchedulesPage() {
             {generating ? "กำลังจัด..." : "🪄 จัดห้องนี้"}
           </button>
           {/* พิมพ์ตาราง */}
-          <button onClick={() => selectedGroup && router.push(`/print?classGroupId=${selectedGroup}`)}
+          <button onClick={() => selectedGroup && router.push(`/print?classGroupId=${selectedGroup}${isMonday(week) ? `&week=${week}` : ""}`)}
             disabled={!selectedGroup}
             className="px-4 py-2 bg-gray-600 text-white text-sm rounded-lg hover:bg-gray-700 disabled:opacity-40 transition-colors">
             🖨️ พิมพ์
@@ -283,8 +288,8 @@ export default function SchedulesPage() {
               {allOutcome.results.map((result, index) => (
                   <li key={`${result.classGroup}-${index}`} className="rounded-lg border border-black/10 bg-white/70 px-3 py-2 text-sm">
                     <div className="font-medium">
-                      กลุ่ม {result.classGroup}: {result.success ? "สำเร็จ" : "ไม่สำเร็จ"}
-                      {result.success && result.count !== undefined ? ` (${result.count} คาบ)` : ""}
+                      กลุ่ม {result.classGroup}: {result.skipped ? "งดจัด (ฝึกงาน)" : result.success ? "สำเร็จ" : "ไม่สำเร็จ"}
+                      {result.success && !result.skipped && result.count !== undefined ? ` (${result.count} คาบ)` : ""}
                     </div>
                     {!result.success && (
                       <div className="mt-1 text-xs">
@@ -338,6 +343,13 @@ export default function SchedulesPage() {
         </div>
       )}
 
+      <label className="mb-3 block text-sm">
+        วันที่เริ่มสัปดาห์ (วันจันทร์)
+        <input type="date" aria-invalid={!!week && !isMonday(week)} value={week} onChange={event => setWeek(event.target.value)}
+          className="ml-2 rounded border px-2 py-1" />
+        {week && !isMonday(week) && <span role="alert" className="ml-2 text-red-700">เลือกวันจันทร์</span>}
+      </label>
+
       {/* ตารางเรียน (วันเป็นแถว คาบเป็นคอลัมน์) */}
       <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
         <table className="w-full text-xs min-w-[760px]">
@@ -362,7 +374,7 @@ export default function SchedulesPage() {
           <tbody>
             {[1, 2, 3, 4, 5].map((day) => (
               <tr key={day} className="border-b border-gray-50">
-                <td className="px-3 py-2 text-gray-700 font-medium bg-gray-50">{DAYS[day - 1]}</td>
+                <td className="px-3 py-2 text-gray-700 font-medium bg-gray-50">{DAYS[day - 1]}{noteForDay(day) && <div className="text-amber-800">{noteForDay(day)}</div>}</td>
                 {teachPeriods.map((period, idx) => (
                   <Fragment key={period.id}>
                     {lunchPeriod && period.periodNo === 5 && idx > 0 && (
@@ -370,7 +382,7 @@ export default function SchedulesPage() {
                     )}
                     <td key={period.id} className="px-1.5 py-1.5">
                       {(() => {
-                        const cell = getCell(day, period.id);
+                        const cell = noteForDay(day) ? undefined : getCell(day, period.id);
                         return cell ? (
                           <div className={`rounded-lg px-1.5 py-2 border text-center ${subjectColorMap[cell.subject.name]}`}>
                             <div className="font-medium leading-tight">{cell.subject.name}</div>
@@ -390,7 +402,7 @@ export default function SchedulesPage() {
         </table>
       </div>
 
-      {schedules.length === 0 && (
+      {schedules.length === 0 && (!activeGroup || !noClassroomTimetable(activeGroup)) && (
         <div className="text-center py-6 text-gray-400 text-sm">
           กด "จัดห้องนี้" หรือ "จัดตารางทุกห้อง" เพื่อสร้างตารางเรียน
         </div>

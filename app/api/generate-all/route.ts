@@ -1,3 +1,4 @@
+import { noClassroomTimetable } from "@/lib/school-calendar";
 import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
@@ -9,6 +10,7 @@ type GroupResult = {
   classGroup: string;
   count: number;
   success: boolean;
+  skipped?: boolean;
   error?: string;
   unplaced?: Awaited<ReturnType<typeof generateSchedule>>["unplaced"];
 };
@@ -65,15 +67,23 @@ export async function POST(req: NextRequest) {
   const resultsById = new Map<number, GroupResult>();
   const failureKinds = new Map<number, "validation" | "runtime">();
 
+  for (const group of groups) {
+    if (noClassroomTimetable(group)) {
+      resultsById.set(group.id, { classGroup: group.name, count: 0, success: true, skipped: true });
+    }
+  }
+
   for (const members of groupsByPair.values()) {
     // Pairing follows the existing deterministic group order. A trailing odd member
     // is invalid and must not silently fall back to ordinary single-group generation.
     const completeMemberCount = members.length - (members.length % 2);
     for (let i = 0; i < completeMemberCount; i += 2) {
-      pairs.push([members[i].id, members[i + 1].id]);
+      const pair = [members[i], members[i + 1]];
+      if (!pair.some(noClassroomTimetable)) pairs.push(pair.map(group => group.id));
     }
     if (members.length % 2 === 1) {
       const unmatched = members[members.length - 1];
+      if (noClassroomTimetable(unmatched)) continue;
       invalidPairGroupIds.add(unmatched.id);
       resultsById.set(unmatched.id, {
         classGroup: unmatched.name,
@@ -131,7 +141,7 @@ export async function POST(req: NextRequest) {
   }
 
   for (const group of groups) {
-    if (pairedIds.has(group.id) || invalidPairGroupIds.has(group.id)) continue;
+    if (noClassroomTimetable(group) || pairedIds.has(group.id) || invalidPairGroupIds.has(group.id)) continue;
     try {
       const plan = await generateSchedule(group.id, prisma, seed);
       if (plan.unplaced.length) {

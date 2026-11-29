@@ -1,3 +1,5 @@
+import { calendarNote, isMonday } from "@/lib/school-calendar";
+import { positiveInt, scheduleForGroup } from "../schedules/data";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBusinessWorkspace } from "@/lib/workspace-session";
@@ -12,18 +14,22 @@ export async function GET(req: NextRequest) {
   const { prisma } = scope;
 
   const { searchParams } = new URL(req.url);
-  const classGroupId = searchParams.get("classGroupId");
+  const classGroupId = positiveInt(searchParams.get("classGroupId"));
+  const week = searchParams.get("week") ?? undefined;
+  if (week !== undefined && !isMonday(week)) return NextResponse.json({ error: "เลือกวันที่เริ่มสัปดาห์เป็นวันจันทร์" }, { status: 400 });
 
   if (!classGroupId) {
     return NextResponse.json({ error: "ต้องระบุ classGroupId" }, { status: 400 });
   }
 
   const classGroup = await prisma.classGroup.findUnique({
-    where: { id: Number(classGroupId) },
+    where: { id: classGroupId },
   });
 
-  const schedules = await prisma.schedule.findMany({
-    where: { classGroupId: Number(classGroupId) },
+  if (!classGroup) return NextResponse.json({ error: "ไม่พบกลุ่มเรียน" }, { status: 404 });
+  const calendarNotes = Object.fromEntries([1, 2, 3, 4, 5].map(day => [day, calendarNote(classGroup, day, week)]));
+  const storedSchedules = await prisma.schedule.findMany({
+    where: scheduleForGroup(classGroupId),
     include: {
       subject: true,
       room: true,
@@ -36,6 +42,8 @@ export async function GET(req: NextRequest) {
   const periods = await prisma.period.findMany({
     orderBy: { periodNo: "asc" },
   });
+
+  const schedules = storedSchedules.filter(row => !calendarNotes[row.dayOfWeek]);
 
   // สรุปวิชาและจำนวนคาบ
   const subjectSummary: Record<number, { subject: { code: string; name: string; isCommon: boolean }; theory: number; practice: number; credit: number; total: number }> = {};
@@ -55,5 +63,6 @@ export async function GET(req: NextRequest) {
     periods,
     subjectSummary: Object.values(subjectSummary),
     totalPeriods: schedules.length,
+    calendarNotes,
   });
 }

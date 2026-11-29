@@ -1,4 +1,5 @@
 "use client";
+import { isMonday } from "@/lib/school-calendar";
 import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
@@ -23,8 +24,9 @@ export default function PrintPage() {
   const params = useSearchParams();
   const classGroupId = params.get("classGroupId");
 
-  const [data, setData] = useState<{ classGroup: ClassGroup; schedules: Schedule[]; periods: Period[]; subjectSummary: SubjectSummary[]; totalPeriods: number } | null>(null);
+  const [data, setData] = useState<{ classGroup: ClassGroup; schedules: Schedule[]; periods: Period[]; subjectSummary: SubjectSummary[]; totalPeriods: number; calendarNotes: Record<number, string> } | null>(null);
   const [groups, setGroups] = useState<ClassGroup[]>([]);
+  const [week, setWeek] = useState(params.get("week") ?? "");
   const [selectedId, setSelectedId] = useState<string>(classGroupId ?? "");
   const [schoolName, setSchoolName] = useState("วิทยาลัยเทคนิคนครศรีธรรมราช");
   const [semester, setSemester] = useState("1/2569");
@@ -37,14 +39,14 @@ export default function PrintPage() {
 
   useEffect(() => {
     setData(null);
-    if (!selectedId) return;
+    if (!selectedId || (week && !isMonday(week))) return;
     const controller = new AbortController();
-    workspaceFetch(`/api/print-data?classGroupId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
+    workspaceFetch(`/api/print-data?classGroupId=${encodeURIComponent(selectedId)}${week ? `&week=${week}` : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(() => { if (!controller.signal.aborted) setData(null); });
     return () => controller.abort();
-  }, [selectedId]);
+  }, [selectedId, week]);
 
   const getCell = (day: number, periodId: number) =>
     data?.schedules.find(s => s.dayOfWeek === day && s.period.id === periodId);
@@ -60,7 +62,7 @@ export default function PrintPage() {
     setExportError("");
     try {
       const [xlsx, { scheduleWorkbook }] = await Promise.all([import("xlsx"), import("@/lib/excel-schedule-export")]);
-      xlsx.writeFile(scheduleWorkbook(data.classGroup.name, data.schedules, data.periods), `ตารางเรียน-${data.classGroup.id}.xlsx`);
+      xlsx.writeFile(scheduleWorkbook(data.classGroup.name, data.schedules, data.periods, data.calendarNotes, week), `ตารางเรียน-${data.classGroup.id}.xlsx`);
     } catch {
       setExportError("ดาวน์โหลด Excel ไม่สำเร็จ กรุณาลองใหม่");
     }
@@ -104,6 +106,12 @@ export default function PrintPage() {
           <input className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-48"
             placeholder="ไม่บังคับ" value={advisorName} onChange={e => setAdvisorName(e.target.value)} />
         </div>
+        <label className="block text-xs text-gray-600">วันที่เริ่มสัปดาห์ (วันจันทร์)
+          <input type="date" value={week} aria-invalid={!!week && !isMonday(week)}
+            onChange={event => { setWeek(event.target.value); setData(null); }}
+            className="mt-1 block rounded border px-2 py-1" />
+          {week && !isMonday(week) && <span role="alert" className="text-red-700">เลือกวันจันทร์</span>}
+        </label>
         <button onClick={doPrint} disabled={!matchesGroup}
           className="px-6 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
           🖨️ พิมพ์ / บันทึก PDF
@@ -239,6 +247,7 @@ export default function PrintPage() {
                 <tr key={day}>
                   <td style={{ border: "1px solid #000", padding: "2px 4px", textAlign: "center", fontWeight: "bold", background: "#f9f9f9", width: "60px" }}>
                     {DAYS[day]}
+                    {data.calendarNotes[day] && <div>{data.calendarNotes[day]}</div>}
                   </td>
                   {teachPeriods.map((p, idx) => {
                     const cell = getCell(day, p.id);
@@ -255,7 +264,7 @@ export default function PrintPage() {
                               {cell.teacher && <div style={{ fontSize: "7pt", color: "#555" }}>{cell.teacher.name.split(" ")[0]}</div>}
                             </>
                           )}
-                          {!cell && day === 1 && p.periodNo === 1 && (
+                          {!cell && !data.calendarNotes[day] && day === 1 && p.periodNo === 1 && (
                             <div style={{ fontSize: "7pt", color: "#aaa" }}>กิจกรรม<br/>หน้าเสาธง</div>
                           )}
                         </td>

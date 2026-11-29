@@ -1,3 +1,4 @@
+import { internshipNeedsPolicy, isWeeklyClosed, noClassroomDays, noClassroomTimetable } from "./school-calendar";
 import { generationRandom } from "./schedule-seed";
 import { prisma, type WorkspaceQueries } from "./workspace-prisma";
 import { isSubjectEligible, subjectYearMismatch, pairedRequirementMismatch, requiredPeriodsByGroup, requirementSignature } from "./group-subject-requirements";
@@ -38,7 +39,8 @@ function groupIdsFor(row: Assignment) {
 }
 
 async function loadState(db: Db, targets: number[]) {
-  const groups = await db.classGroup.findMany({ where: { id: { in: targets } }, include: { subjectRequirements: true } });
+  const allGroups = await db.classGroup.findMany({ include: { subjectRequirements: true } });
+  const groups = allGroups.filter(group => targets.includes(group.id));
   const subjects = await db.subject.findMany({ orderBy: { id: "asc" }, include: { teacherSubjects: true, eligibleYears: true } });
   const rooms = await db.room.findMany({ orderBy: { id: "asc" } });
   const periods = await db.period.findMany({ orderBy: { periodNo: "asc" } });
@@ -51,6 +53,7 @@ async function loadState(db: Db, targets: number[]) {
   const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
   const roomIds = new Set(rooms.map((room) => room.id));
   const scope = new Set(targets);
+  const internshipGroups = new Set(allGroups.filter(noClassroomTimetable).map(group => group.id));
   const replaceIds: number[] = [];
   const retained: { row: typeof existing[number]; groupIds: number[] }[] = [];
   const groupSlots = new Set(locks.map((lock) => slot(lock.dayOfWeek, lock.periodId, lock.classGroupId)));
@@ -70,7 +73,8 @@ async function loadState(db: Db, targets: number[]) {
 
   for (const row of existing) {
     const ids = [...new Set([row.classGroupId, ...row.groups.map((group) => group.classGroupId)])];
-    if (!row.isLocked && ids.every((id) => scope.has(id))) {
+    if (ids.every(id => internshipGroups.has(id))) continue;
+    if (!row.isLocked && ids.every((id) => scope.has(id) && !internshipGroups.has(id))) {
       replaceIds.push(row.id);
     } else {
       retained.push({ row, groupIds: ids });
@@ -81,7 +85,7 @@ async function loadState(db: Db, targets: number[]) {
   function groupFree(id: number, day: number, periodId: number) {
     const group = groupById.get(id);
     const period = periodById.get(periodId);
-    return group && period && !period.isLunch &&
+    return group && period && !period.isLunch && !noClassroomTimetable(group) && !isWeeklyClosed(group, day) &&
       (group.maxEndPeriod == null || period.periodNo <= group.maxEndPeriod) &&
       !groupSlots.has(slot(day, periodId, id));
   }
@@ -98,14 +102,16 @@ async function loadState(db: Db, targets: number[]) {
     return roomIds.has(id) && !roomSlots.has(slot(day, periodId, id));
   }
 
-  const requirements = requiredPeriodsByGroup(groups, subjects);
+  const requirements = requiredPeriodsByGroup(groups.filter(group => !noClassroomTimetable(group)), subjects);
   const eligibility = groups.flatMap(group => subjects
     .filter(subject => requirements.get(group.id)?.has(subject.id) && !isSubjectEligible(subject, group.year))
     .map(subject => `${group.id}:${subject.id}`)).sort();
 
   return {
     groups, subjects, rooms, periods, subjectById, replaceIds, retained,
-    requirements, signature: JSON.stringify([requirementSignature(requirements), eligibility]),
+    requirements, signature: JSON.stringify([requirementSignature(requirements), eligibility,
+      groups.map(group => [group.id, group.closedWeekdays ?? 0, group.internshipMode ?? null]).sort(([a], [b]) => Number(a) - Number(b)),
+      subjects.filter(subject => subject.subjectType === "INTERNSHIP").map(subject => subject.id)]),
     eligible: (groupId: number, subject: typeof subjects[number]) => isSubjectEligible(subject, groupById.get(groupId)?.year),
     reserve, groupFree, teacherFree, roomFree, groupSlots,
   };
@@ -135,7 +141,17 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
   }
 
   function scheduleSubject(ids: number[], subject: typeof state.subjects[number]) {
+    if (ids.some(id => state.groups.some(group => group.id === id && noClassroomTimetable(group)))) return;
     const targets = ids.map(id => state.requirements.get(id)?.get(subject.id) ?? 0);
+    if (subject.subjectType === "INTERNSHIP") {
+      for (const [index, required] of targets.entries()) {
+        if (required > 0) unplaced.push({
+          groupIds: [ids[index]], subjectId: subject.id, subjectName: subject.name,
+          missingPeriods: required, reason: internshipNeedsPolicy,
+        });
+      }
+      return;
+    }
     const invalidGroups = ids.filter((id, index) => targets[index] > 0 && !state.eligible(id, subject));
     if (invalidGroups.length) {
       for (const id of invalidGroups) unplaced.push({
@@ -155,6 +171,10 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
       return;
     }
     if (required <= 0) return;
+    if (ids.some(id => state.groups.some(group => group.id === id && DAYS.every(day => isWeeklyClosed(group, day))))) {
+      unplaced.push({ groupIds: ids, subjectId: subject.id, subjectName: subject.name, missingPeriods: required, reason: noClassroomDays });
+      return;
+    }
     const report = (missingPeriods: number, reason: string) => {
       if (missingPeriods > 0) unplaced.push({
         groupIds: ids, subjectId: subject.id, subjectName: subject.name, missingPeriods, reason,
@@ -331,7 +351,7 @@ export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = pr
       const ids = groupIdsFor(row);
       const { dayOfWeek: day, periodId, roomId, teacherId } = row;
       const subject = state.subjectById.get(row.subjectId);
-      if (!subject || !ids.every((id) => state.requirements.get(id)?.has(row.subjectId) && state.eligible(id, subject) && state.groupFree(id, day, periodId)) ||
+      if (!subject || subject.subjectType === "INTERNSHIP" || !ids.every((id) => state.requirements.get(id)?.has(row.subjectId) && state.eligible(id, subject) && state.groupFree(id, day, periodId)) ||
         !state.roomFree(roomId, day, periodId) ||
         (row.pairedMode !== undefined && (!subject.isCommon || subject.pairedMode !== row.pairedMode || teacherId === undefined)) ||
         (row.sharedGroupId !== undefined && row.pairedMode !== "SHARED_ROOM") ||

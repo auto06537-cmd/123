@@ -1,3 +1,4 @@
+import { internshipNeedsPolicy, isWeeklyClosed, noClassroomTimetable } from "@/lib/school-calendar";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBusinessWorkspace } from "@/lib/workspace-session";
@@ -9,7 +10,7 @@ interface Issue {
   type: "error" | "warning";
   message: string;
   detail?: string;
-  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH" | "SUBJECT_YEAR_MISMATCH";
+  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH" | "SUBJECT_YEAR_MISMATCH" | "GROUP_CALENDAR_CONFLICT" | "INTERNSHIP_POLICY_REQUIRED";
   groupId?: number;
   subjectId?: number;
   scheduledPeriods?: number;
@@ -101,6 +102,7 @@ export async function GET(req: NextRequest) {
     const groupSchedules = schedules.filter(s => belongsTo(s, group.id));
 
     for (let day = 1; day <= 5; day++) {
+      if (noClassroomTimetable(group) || isWeeklyClosed(group, day)) continue;
       const occupied = new Set<number>();
       groupSchedules.filter(s => s.dayOfWeek === day).forEach(s => occupied.add(s.periodId));
       lockedSlots.filter(l => l.classGroupId === group.id && l.dayOfWeek === day).forEach(l => occupied.add(l.periodId));
@@ -131,13 +133,15 @@ export async function GET(req: NextRequest) {
     const slotKey = `${row.dayOfWeek}-${row.periodId}`;
     const groupIds = new Set([row.classGroupId, ...row.groups.map(link => link.classGroupId)]);
     for (const groupId of groupIds) {
-      if (!groupsById.has(groupId)) continue;
+      const group = groupsById.get(groupId);
+      if (!group) continue;
       const slots = groupSlotEntries.get(groupId) ?? new Map<string, Schedule[]>();
       const entries = slots.get(slotKey) ?? [];
       entries.push(row);
       slots.set(slotKey, entries);
       groupSlotEntries.set(groupId, slots);
 
+      if (noClassroomTimetable(group) || isWeeklyClosed(group, row.dayOfWeek)) continue;
       const bySubject = subjectSlots.get(groupId) ?? new Map<number, Set<string>>();
       const occupied = bySubject.get(row.subjectId) ?? new Set<string>();
       occupied.add(slotKey);
@@ -148,6 +152,14 @@ export async function GET(req: NextRequest) {
 
   for (const group of classGroups) {
     for (const entries of groupSlotEntries.get(group.id)?.values() ?? []) {
+      const [scheduled] = entries;
+      if (noClassroomTimetable(group) || isWeeklyClosed(group, scheduled.dayOfWeek)) {
+        issues.push({
+          type: "error", code: "GROUP_CALENDAR_CONFLICT", groupId: group.id,
+          message: `กลุ่ม ${group.name} มีคาบเดิมในช่วงวันหยุดหรือฝึกงาน`,
+          detail: `วันที่ ${scheduled.dayOfWeek} คาบ ${scheduled.period.periodNo}`,
+        });
+      }
       if (entries.length < 2) continue;
       const [first] = entries;
       issues.push({
@@ -158,9 +170,16 @@ export async function GET(req: NextRequest) {
         detail: `วันที่ ${first.dayOfWeek} คาบ ${first.period.periodNo}`,
       });
     }
+    if (noClassroomTimetable(group)) continue;
     for (const subject of subjects) {
       const count = subjectSlots.get(group.id)?.get(subject.id)?.size ?? 0;
       const required = requirements.get(group.id)?.get(subject.id) ?? 0;
+      if ((required > 0 || count > 0) && subject.subjectType === "INTERNSHIP") {
+        issues.push({
+          type: "error", code: "INTERNSHIP_POLICY_REQUIRED", groupId: group.id, subjectId: subject.id,
+          message: `${subject.name}: ${internshipNeedsPolicy}`,
+        });
+      }
       if ((required > 0 || count > 0) && !isSubjectEligible(subject, group.year)) {
         issues.push({
           type: "error", code: "SUBJECT_YEAR_MISMATCH", groupId: group.id, subjectId: subject.id,
@@ -197,6 +216,7 @@ export async function GET(req: NextRequest) {
   for (const members of pairMap.values()) {
     for (let index = 0; index + 1 < members.length; index += 2) {
       const [first, second] = members.slice(index, index + 2);
+      if (noClassroomTimetable(first) || noClassroomTimetable(second)) continue;
       if (classGroupId !== undefined && first.id !== classGroupId && second.id !== classGroupId) continue;
       for (const subject of commonSubjects) {
         const requiredFor = (id: number) => requirements.get(id)?.get(subject.id) ?? 0;

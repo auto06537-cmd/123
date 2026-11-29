@@ -18,6 +18,7 @@ function loader(prisma, scheduler = {}) {
     const use = (name) => {
       if (name === "next/server") return { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
       if (name === "@/lib/auth") return { denyUnlessAdmin: async () => null };
+      if (name === "@/lib/school-calendar") return require("../../../lib/school-calendar.ts");
       if (name === "@/lib/schedule-seed") return require("../../../lib/schedule-seed.ts");
       if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
       if (name === "@/lib/scheduler") return scheduler;
@@ -84,7 +85,7 @@ test("a move checks all linked groups and updates only the parent schedule", asy
     period: { findUnique: async () => ({ periodNo: 1, isLunch: false }) },
     room: { findUnique: async () => ({ id: 1 }) },
     lockedSlot: { findFirst: async () => null },
-    classGroup: { findFirst: async () => null },
+    classGroup: { findMany: async () => [] },
   };
   const api = loader(db)("schedules/[id]");
   const body = { dayOfWeek: 2, periodId: 1, roomId: 1 };

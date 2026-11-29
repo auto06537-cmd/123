@@ -2,6 +2,7 @@ export interface GenerateAllGroupResult {
   classGroup: string;
   success: boolean;
   count?: number;
+  skipped?: boolean;
   error?: string;
   unplaced?: Array<{
     subjectName?: string;
@@ -43,6 +44,8 @@ const SAFE_ERROR_MESSAGES = new Set([
   "ห้องว่างไม่พอ",
   "ครูว่างไม่พอหรือถึงเพดานสอนรายวัน",
   "ไม่มีคาบสอนให้จัด",
+  "วิชาฝึกงานต้องกำหนดรูปแบบฝึกงานของกลุ่มก่อนจัดตาราง",
+  "กลุ่มนี้ไม่มีวันเรียนในห้องตามกฎปฏิทิน",
   "จำนวนคาบวิชาร่วมของกลุ่มที่จับคู่ไม่ตรงกัน",
   "รายวิชานี้ไม่เปิดให้ชั้นปีของกลุ่มเรียน",
 ]);
@@ -91,6 +94,7 @@ function readGroupResult(value: unknown): GenerateAllGroupResult | null {
   };
   const count = nonNegativeInt(value.count);
   if (count !== undefined) result.count = count;
+  if (value.skipped === true && value.success) result.skipped = true;
 
   const error = safeMessage(value.error);
   if (error) result.error = error;

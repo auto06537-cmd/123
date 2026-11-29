@@ -3,12 +3,17 @@ import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 import GroupSubjectRequirements from "@/components/GroupSubjectRequirements";
 
-interface ClassGroup { id: number; name: string; year: number; pairKey: string | null; maxEndPeriod: number | null; }
+import GroupCalendar from "@/components/GroupCalendar";
+import type { CalendarPolicy } from "@/lib/school-calendar";
+
+interface ClassGroup extends CalendarPolicy { id: number; name: string; year: number; pairKey: string | null; maxEndPeriod: number | null; }
 
 export default function ClassGroupsPage() {
   const [groups, setGroups] = useState<ClassGroup[]>([]);
   const [form, setForm] = useState({ name: "", year: "1", pairKey: "", maxEndPeriod: "" });
   const [editId, setEditId] = useState<number | null>(null);
+  const [calendarId, setCalendarId] = useState<number | null>(null);
+  const calendarGroup = groups.find(group => group.id === calendarId);
   const [requirementsGroup, setRequirementsGroup] = useState<ClassGroup | null>(null);
 
   const load = () => workspaceFetch("/api/classgroups").then((r) => r.json()).then(setGroups);
@@ -86,6 +91,13 @@ export default function ClassGroupsPage() {
         </div>
       </div>
 
+      {calendarGroup && (
+        <GroupCalendar key={calendarGroup.id} group={calendarGroup} onSaved={policy => {
+          setGroups(current => current.map(group => group.id === calendarGroup.id ? {
+            ...group, closedWeekdays: policy.closedWeekdays, holidayDates: policy.holidayDates, internshipMode: policy.internshipMode,
+          } : group));
+        }} />
+      )}
       {requirementsGroup && (
         <GroupSubjectRequirements key={requirementsGroup.id} groupId={requirementsGroup.id} groupName={requirementsGroup.name} />
       )}
@@ -119,6 +131,8 @@ export default function ClassGroupsPage() {
                         className="text-xs text-indigo-600 hover:underline">แก้ไข</button>
                       <button onClick={() => setRequirementsGroup(requirementsGroup?.id === g.id ? null : g)}
                         className="text-xs text-indigo-600 hover:underline">รายวิชาที่ต้องเรียน</button>
+                      <button onClick={() => setCalendarId(calendarId === g.id ? null : g.id)}
+                        className="text-xs text-indigo-600 hover:underline">ปฏิทินกลุ่ม</button>
                       <button onClick={() => del(g.id)} className="text-xs text-red-500 hover:underline">ลบ</button>
                     </td>
                   </tr>

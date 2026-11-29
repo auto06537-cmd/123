@@ -1,16 +1,18 @@
 import { isObject, positiveInt } from "../schedules/data";
 
-export function subjectInput(body: unknown, current?: { isCommon: boolean; pairedMode: string | null }) {
+export function subjectInput(body: unknown, current?: { isCommon: boolean; pairedMode: string | null; subjectType?: string }) {
   if (!isObject(body)) return;
   const { code, name, pairedMode } = body;
+  const subjectType = body.subjectType === undefined ? current?.subjectType ?? "REGULAR" : body.subjectType;
   const periodsPerWeek = positiveInt(body.periodsPerWeek);
   const isCommon = body.isCommon === undefined ? current?.isCommon ?? false : body.isCommon;
   if (typeof code !== "string" || !code.trim() || typeof name !== "string" || !name.trim() ||
       periodsPerWeek === undefined || typeof isCommon !== "boolean" ||
+      (subjectType !== "REGULAR" && subjectType !== "INTERNSHIP") ||
       (pairedMode !== undefined && pairedMode !== null && pairedMode !== "SHARED_ROOM" && pairedMode !== "SEPARATE_ROOMS") ||
       (!isCommon && pairedMode != null)) return;
   return {
-    code: code.trim(), name: name.trim(), periodsPerWeek, isCommon,
+    code: code.trim(), name: name.trim(), periodsPerWeek, isCommon, subjectType,
     pairedMode: isCommon ? (pairedMode === undefined ? current?.pairedMode ?? null : pairedMode) : null,
   };
 }

@@ -34,7 +34,7 @@ function lesson(group, periodId, linked = [], teacherId = 1) {
 function fixture(schedules, classGroups = groups, subjects = [subject]) {
   let scheduleReads = 0;
   const bindings = {
-    URL, ...helpers, ...requirements,
+    URL, ...helpers, ...requirements, ...require("../../../lib/school-calendar.ts"),
     denyUnlessAdmin: async () => null,
     NextResponse: { json: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
     prisma: {
@@ -145,4 +145,10 @@ test("does not require year-restricted subjects for legacy groups, but flags old
   assert.equal(old.valid, false);
   assert.equal(old.issues[0].code, "SUBJECT_YEAR_MISMATCH");
   assert.equal(old.missingPeriods, 0);
+});
+
+test("reports stored lessons on a weekly closure rather than rewriting them", async () => {
+  const configured = groups.map(group => group.id === 1 ? { ...group, closedWeekdays: 1 } : group);
+  const result = await fixture([lesson(groups[0], 1)], configured).get("?classGroupId=1");
+  assert.equal(result.issues.find(item => item.code === "GROUP_CALENDAR_CONFLICT").type, "error");
 });

@@ -20,6 +20,7 @@ model Subject {
   schedules      Schedule[]
   lockedSlots    LockedSlot[]
   teacherSubjects TeacherSubject[]
+  subjectType String @default("REGULAR")
   groupRequirements ClassGroupSubject[]
   eligibleYears SubjectYear[]
 
@@ -47,6 +48,9 @@ model ClassGroup {
   name         String
   year         Int          @default(1)  // ชั้นปี เช่น 1, 2, 3
   pairKey      String?                   // กลุ่มที่เรียนวิชาสามัญร่วมกัน เช่น "1A" คู่กัน
+  closedWeekdays Int @default(0)
+  internshipMode String?
+  holidayDates String @default("[]")
   scheduleGroups ScheduleGroup[]
   subjectRequirements ClassGroupSubject[]
   maxEndPeriod Int?
@@ -244,6 +248,9 @@ model Workspace {
   teacherSubjects TeacherSubject[]
   teacherBusy TeacherBusy[]
   schedules Schedule[]
+  closedWeekdays Int @default(0)
+  internshipMode String?
+  holidayDates String @default("[]")
   scheduleGroups ScheduleGroup[]
   lockedSlots LockedSlot[]
   classGroupSubjects ClassGroupSubject[]

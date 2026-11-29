@@ -1,4 +1,4 @@
-type Subject = { id: number; periodsPerWeek: number; eligibleYears?: { year: number }[] };
+type Subject = { id: number; periodsPerWeek: number; subjectType?: string; eligibleYears?: { year: number }[] };
 type Group = { id: number; year?: number; subjectRequirements?: { subjectId: number; periodsPerWeek: number }[] };
 
 export function isSubjectEligible(subject: { eligibleYears?: { year: number }[] }, year?: number) {
@@ -12,7 +12,7 @@ export function requiredPeriodsByGroup(groups: Group[], subjects: Subject[]) {
     const configured = group.subjectRequirements ?? [];
     const rows = configured.length
       ? configured.map(({ subjectId, periodsPerWeek }) => [subjectId, periodsPerWeek] as const)
-      : subjects.filter(subject => isSubjectEligible(subject, group.year)).map(({ id, periodsPerWeek }) => [id, periodsPerWeek] as const);
+      : subjects.filter(subject => subject.subjectType !== "INTERNSHIP" && isSubjectEligible(subject, group.year)).map(({ id, periodsPerWeek }) => [id, periodsPerWeek] as const);
     return [group.id, new Map(rows)];
   }));
 }

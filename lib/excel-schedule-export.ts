@@ -11,7 +11,7 @@ type TimeSlot = { id: number; startTime: string; endTime: string };
 
 const dayNames = ["", "วันจันทร์", "วันอังคาร", "วันพุธ", "วันพฤหัสบดี", "วันศุกร์"];
 
-export function scheduleWorkbook(group: string, schedules: ScheduleRow[], periods: TimeSlot[]) {
+export function scheduleWorkbook(group: string, schedules: ScheduleRow[], periods: TimeSlot[], calendarNotes: Record<number, string> = {}, week = "") {
   const timeById = new Map(periods.map(period => [period.id, period]));
   const rows = [...schedules].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.period.periodNo - b.period.periodNo)
     .map(row => {
@@ -27,5 +27,14 @@ export function scheduleWorkbook(group: string, schedules: ScheduleRow[], period
   sheet["!cols"] = [16, 14, 6, 9, 9, 16, 35, 20, 25].map(wch => ({ wch }));
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, "ตารางเรียน");
+  const notes = Object.entries(calendarNotes).filter(([, note]) => Boolean(note));
+  if (notes.length || week) {
+    const calendar = XLSX.utils.aoa_to_sheet([
+      ["สัปดาห์เริ่ม", "วัน", "หมายเหตุ"],
+      ...notes.map(([day, note]) => [week, dayNames[Number(day)] ?? "", note]),
+      ...(week && !notes.length ? [[week, "", ""]] : []),
+    ]);
+    XLSX.utils.book_append_sheet(workbook, calendar, "ปฏิทิน");
+  }
   return workbook;
 }

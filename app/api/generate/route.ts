@@ -1,3 +1,4 @@
+import { noClassroomTimetable } from "@/lib/school-calendar";
 import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
@@ -25,6 +26,10 @@ export async function POST(req: NextRequest) {
 
   const group = await prisma.classGroup.findUnique({ where: { id } });
   if (!group) return NextResponse.json({ error: "ไม่พบกลุ่มเรียน" }, { status: 404 });
+
+  if (noClassroomTimetable(group)) {
+    return NextResponse.json({ ok: true, seed, skipped: true, count: 0, schedules: [] });
+  }
 
   try {
     const assignments = await generateSchedule(id, prisma, seed);

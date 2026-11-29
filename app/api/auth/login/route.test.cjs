@@ -252,7 +252,7 @@ test("every business handler enforces session checks before accessing its data",
   const routes = readdirSync(join(root, "app/api"), { recursive: true, withFileTypes: true })
     .filter((file) => file.isFile() && file.name === "route.ts" &&
       !file.parentPath.startsWith(join(root, "app/api/auth")));
-  assert.equal(routes.length, 24);
+  assert.equal(routes.length, 25);
   let checks = 0;
   const allowed = new Error("business code reached");
   const handlers = [];
@@ -276,7 +276,7 @@ test("every business handler enforces session checks before accessing its data",
       checks++;
     }
   }
-  assert.equal(checks, 41);
+  assert.equal(checks, 42);
   assert.equal((await f.logout(f.req(null, { token }))).status, 200);
   for (const call of handlers) assert.equal((await call(token)).status, 401);
 });
