@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 import GroupSubjectRequirements from "@/components/GroupSubjectRequirements";
 
@@ -10,19 +11,19 @@ export default function ClassGroupsPage() {
   const [editId, setEditId] = useState<number | null>(null);
   const [requirementsGroup, setRequirementsGroup] = useState<ClassGroup | null>(null);
 
-  const load = () => fetch("/api/classgroups").then((r) => r.json()).then(setGroups);
+  const load = () => workspaceFetch("/api/classgroups").then((r) => r.json()).then(setGroups);
   useEffect(() => { load(); }, []);
 
   const save = async () => {
     const method = editId ? "PUT" : "POST";
     const url = editId ? `/api/classgroups/${editId}` : "/api/classgroups";
-    await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    await workspaceFetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
     setForm({ name: "", year: "1", pairKey: "", maxEndPeriod: "" }); setEditId(null); load();
   };
 
   const del = async (id: number) => {
     if (!confirm("ลบห้องนักเรียนนี้?")) return;
-    const response = await fetch(`/api/classgroups/${id}`, { method: "DELETE" });
+    const response = await workspaceFetch(`/api/classgroups/${id}`, { method: "DELETE" });
     if (response.ok && requirementsGroup?.id === id) setRequirementsGroup(null);
     load();
   };

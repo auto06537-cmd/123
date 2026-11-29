@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useState, useRef } from "react";
 import * as XLSX from "xlsx";
 
@@ -99,7 +100,7 @@ export default function ImportPage() {
   }
 
   async function send(mode: "preview" | "confirm", book: Workbook, token?: string) {
-    const response = await fetch("/api/import", {
+    const response = await workspaceFetch("/api/import", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...book, type, mode, token }),
     });

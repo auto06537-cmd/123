@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface ClassGroup { id: number; name: string; }
@@ -18,15 +19,15 @@ export default function LockedSlotsPage() {
   const [applyAll, setApplyAll] = useState(false);
 
   const load = async (groupId: number) => {
-    const res = await fetch(`/api/locked-slots?classGroupId=${groupId}`);
+    const res = await workspaceFetch(`/api/locked-slots?classGroupId=${groupId}`);
     setSlots(await res.json());
   };
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/classgroups").then(r => r.json()),
-      fetch("/api/subjects").then(r => r.json()),
-      fetch("/api/periods").then(r => r.json()),
+      workspaceFetch("/api/classgroups").then(r => r.json()),
+      workspaceFetch("/api/subjects").then(r => r.json()),
+      workspaceFetch("/api/periods").then(r => r.json()),
     ]).then(([g, s, p]) => {
       setGroups(g); setSubjects(s);
       setPeriods(p.filter((x: Period) => !x.isLunch));
@@ -43,11 +44,11 @@ export default function LockedSlotsPage() {
     if (applyAll) {
       // ล็อกทุกกลุ่มพร้อมกัน
       for (const g of groups) {
-        await fetch("/api/locked-slots", { method: "POST", headers: { "Content-Type": "application/json" },
+        await workspaceFetch("/api/locked-slots", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...body, classGroupId: g.id }) });
       }
     } else {
-      await fetch("/api/locked-slots", { method: "POST", headers: { "Content-Type": "application/json" },
+      await workspaceFetch("/api/locked-slots", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body) });
     }
     setForm({ dayOfWeek: "1", periodId: "", subjectId: "", label: "" });
@@ -55,7 +56,7 @@ export default function LockedSlotsPage() {
   };
 
   const del = async (id: number) => {
-    await fetch(`/api/locked-slots?id=${id}`, { method: "DELETE" });
+    await workspaceFetch(`/api/locked-slots?id=${id}`, { method: "DELETE" });
     if (selectedGroup) load(selectedGroup);
   };
 

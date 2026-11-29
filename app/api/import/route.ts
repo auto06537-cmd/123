@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { denyUnlessAdmin } from "@/lib/auth";
-import { prisma, LEGACY_WORKSPACE_ID } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { isImportType, maxImportBytes, parseImportRows, type ImportChange } from "@/lib/excel-import-contract";
 import { applyImport, inspectImport } from "@/lib/excel-import-data";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
@@ -15,6 +15,9 @@ class StaleImport extends Error {}
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
   try {
     const body = await readJsonBody(req, maxImportBytes);
     if (typeof body !== "object" || body === null || !("type" in body) ||
@@ -34,7 +37,7 @@ export async function POST(req: NextRequest) {
     const tokenFor = (changes: ImportChange[], subjectIds: Map<string, number>) => {
       const referenced = [...new Set(changes.flatMap(change => (change.after.subjectCodes ?? "").split(",").filter(Boolean)))].sort();
       return createHmac("sha256", session).update(JSON.stringify({
-        type, sheet, changes, references: referenced.map(code => [code, subjectIds.get(code)]),
+        workspaceId: scope.workspaceId, type, sheet, changes, references: referenced.map(code => [code, subjectIds.get(code)]),
       })).digest("hex");
     };
 
@@ -51,7 +54,7 @@ export async function POST(req: NextRequest) {
       const { changes, issues, subjectIds } = await inspectImport(tx, type, parsed.rows);
       const expected = tokenFor(changes, subjectIds);
       if (issues.length || !timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"))) throw new StaleImport();
-      await applyImport(tx, type, changes, subjectIds, LEGACY_WORKSPACE_ID);
+      await applyImport(tx, type, changes, subjectIds, scope.workspaceId);
       return {
         added: changes.filter(change => change.action === "add").length,
         updated: changes.filter(change => change.action === "update").length,

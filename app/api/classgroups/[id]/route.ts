@@ -1,10 +1,13 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   try {
     const body = await req.json();
@@ -29,6 +32,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   const id = Number(params.id);
   if (!Number.isSafeInteger(id) || id <= 0) {

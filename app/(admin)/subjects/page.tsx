@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Subject {
@@ -19,7 +20,7 @@ export default function SubjectsPage() {
   const [loading, setLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
-  const load = () => fetch("/api/subjects").then((r) => r.json()).then(setSubjects);
+  const load = () => workspaceFetch("/api/subjects").then((r) => r.json()).then(setSubjects);
   useEffect(() => { load(); }, []);
 
   const save = async () => {
@@ -28,7 +29,7 @@ export default function SubjectsPage() {
     try {
       const method = editId ? "PUT" : "POST";
       const url = editId ? `/api/subjects/${editId}` : "/api/subjects";
-      const response = await fetch(url, {
+      const response = await workspaceFetch(url, {
         method, headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, periodsPerWeek: Number(form.periodsPerWeek), eligibleYears }),
       });
@@ -51,7 +52,7 @@ export default function SubjectsPage() {
     if (!confirm("ลบรายวิชานี้?")) return;
     setDeleteError("");
     try {
-      const response = await fetch(`/api/subjects/${id}`, { method: "DELETE" });
+      const response = await workspaceFetch(`/api/subjects/${id}`, { method: "DELETE" });
       if (!response.ok) {
         const data = await response.json();
         throw new Error(data.error);

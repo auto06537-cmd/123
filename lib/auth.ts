@@ -25,7 +25,7 @@ function hashToken(token: string) {
 
 type SessionRequest = { cookies: { get(name: string): { value: string } | undefined } };
 
-function requestTokenHash(req: SessionRequest) {
+export function requestTokenHash(req: SessionRequest) {
   const token = req.cookies.get(sessionCookieName)?.value;
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? hashToken(token) : null;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface ClassGroup { id: number; name: string; pairKey: string | null; }
@@ -20,7 +21,7 @@ export default function YearOverviewPage() {
 
   const load = async (y: number) => {
     setLoading(true);
-    const res = await fetch(`/api/year-overview?year=${y}`);
+    const res = await workspaceFetch(`/api/year-overview?year=${y}`);
     const data = await res.json();
     setClassGroups(data.classGroups);
     setPeriods(data.periods);

@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -57,7 +58,7 @@ export default function SchedulesPage() {
 
     const requestVersion = ++scheduleRequestVersion.current;
     try {
-      const response = await fetch(`/api/schedules?classGroupId=${groupId}`);
+      const response = await workspaceFetch(`/api/schedules?classGroupId=${groupId}`);
       if (!response.ok) return;
       const data: unknown = await response.json();
       if (selectedGroupRef.current !== groupId || scheduleRequestVersion.current !== requestVersion) return;
@@ -68,7 +69,7 @@ export default function SchedulesPage() {
   };
 
   useEffect(() => {
-    fetch("/api/classgroups").then((r) => r.json()).then((data) => {
+    workspaceFetch("/api/classgroups").then((r) => r.json()).then((data) => {
       setGroups(data);
       if (data.length > 0) {
         const firstGroupId = data[0].id;
@@ -77,14 +78,14 @@ export default function SchedulesPage() {
         setSelectedGroup(firstGroupId);
       }
     });
-    fetch("/api/periods").then((r) => r.json()).then(setPeriods);
+    workspaceFetch("/api/periods").then((r) => r.json()).then(setPeriods);
   }, []);
 
   useEffect(() => {
     if (selectedGroup === null) return;
     const requestedGroup = selectedGroup;
     const requestVersion = ++scheduleRequestVersion.current;
-    fetch(`/api/schedules?classGroupId=${requestedGroup}`)
+    workspaceFetch(`/api/schedules?classGroupId=${requestedGroup}`)
       .then((r) => r.json())
       .then((data: unknown) => {
         if (selectedGroupRef.current !== requestedGroup || scheduleRequestVersion.current !== requestVersion) return;
@@ -106,7 +107,7 @@ export default function SchedulesPage() {
     setAllOutcome(null);
     setMsg("");
     try {
-      const response = await fetch("/api/generate", {
+      const response = await workspaceFetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ classGroupId: groupId }),
@@ -146,7 +147,7 @@ export default function SchedulesPage() {
     setMsg("");
 
     try {
-      const response = await fetch("/api/generate-all", {
+      const response = await workspaceFetch("/api/generate-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         ...(body ? { body: JSON.stringify(body) } : {}),

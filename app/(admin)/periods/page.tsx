@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Period { id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean; }
@@ -11,7 +12,7 @@ export default function PeriodsPage() {
   const [message, setMessage] = useState("");
 
   const load = async () => {
-    const response = await fetch("/api/periods");
+    const response = await workspaceFetch("/api/periods");
     if (!response.ok) throw new Error("โหลดข้อมูลคาบเรียนไม่สำเร็จ");
     setPeriods(await response.json());
   };
@@ -21,7 +22,7 @@ export default function PeriodsPage() {
     if (editId === null || !form) return;
     setMessage("");
     try {
-      const response = await fetch(`/api/periods/${editId}`, {
+      const response = await workspaceFetch(`/api/periods/${editId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
@@ -41,7 +42,7 @@ export default function PeriodsPage() {
     if (!window.confirm(`ยืนยันลบคาบที่ ${period.periodNo} หรือไม่?`)) return;
     setMessage("");
     try {
-      const response = await fetch(`/api/periods/${period.id}`, { method: "DELETE" });
+      const response = await workspaceFetch(`/api/periods/${period.id}`, { method: "DELETE" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "ลบคาบเรียนไม่สำเร็จ");
       setMessage("ลบคาบเรียนสำเร็จ");

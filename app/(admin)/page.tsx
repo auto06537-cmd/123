@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
@@ -14,10 +15,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/subjects").then((r) => r.json()),
-      fetch("/api/rooms").then((r) => r.json()),
-      fetch("/api/classgroups").then((r) => r.json()),
-      fetch("/api/periods").then((r) => r.json()),
+      workspaceFetch("/api/subjects").then((r) => r.json()),
+      workspaceFetch("/api/rooms").then((r) => r.json()),
+      workspaceFetch("/api/classgroups").then((r) => r.json()),
+      workspaceFetch("/api/periods").then((r) => r.json()),
     ]).then(([subjects, rooms, classGroups, periods]) => {
       setStats({
         subjects: subjects.length,

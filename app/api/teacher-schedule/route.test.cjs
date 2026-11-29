@@ -13,7 +13,7 @@ test("teacher schedule validates IDs and counts a shared lesson once", async () 
   const helpers = load("../schedules/data.ts", {}, "({positiveInt, scheduleInclude, scheduleOrder})");
   let queries = 0;
   const shared = { id: 1, dayOfWeek: 1, groups: [{ classGroup: { name: "A" } }, { classGroup: { name: "B" } }] };
-  const get = load("route.ts", {
+  const bindings = {
     ...helpers, URL, denyUnlessAdmin: async () => null,
     NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) },
     prisma: { schedule: { findMany: async (args) => {
@@ -22,7 +22,9 @@ test("teacher schedule validates IDs and counts a shared lesson once", async () 
       assert.equal(args.include.groups.include.classGroup, true);
       return [shared];
     } } },
-  }, "GET");
+  };
+  bindings.resolveBusinessWorkspace = async () => ({ prisma: bindings.prisma, workspaceId: 1 });
+  const get = load("route.ts", bindings, "GET");
   for (const query of ["", "?teacherId=", "?teacherId=abc", "?teacherId=-1", "?teacherId=1.5", "?teacherId=2147483648"]) {
     assert.equal((await get({ url: "https://example.test/" + query })).status, 400);
   }

@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Room { id: number; name: string; capacity: number; }
@@ -17,7 +18,7 @@ export default function RoomUsagePage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/room-usage").then((r) => r.json()).then((data) => {
+    workspaceFetch("/api/room-usage").then((r) => r.json()).then((data) => {
       setRooms(data.rooms);
       setPeriods(data.periods);
       setUsage(data.usage);

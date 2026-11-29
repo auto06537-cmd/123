@@ -20,7 +20,7 @@ const navItems = [
   { href: "/periods",          icon: "⏰", label: "คาบเวลา" },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({ workspaceName }: { workspaceName: string }) {
   const pathname = usePathname();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
@@ -47,6 +47,9 @@ export default function Sidebar() {
           </span>
         </div>
       </div>
+      <Link href="/workspaces" className="border-b px-5 py-3 text-sm text-indigo-700">
+        ชุดงาน: {workspaceName}
+      </Link>
       <nav className="flex-1 px-3 py-4 space-y-1">
         {navItems.map((item) => {
           const active = pathname === item.href;

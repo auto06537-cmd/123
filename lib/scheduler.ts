@@ -119,8 +119,8 @@ function shuffle<T>(items: readonly T[]) {
   return copy;
 }
 
-async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<AssignmentMap>> {
-  const state = await loadState(prisma, groupIds);
+async function generate(groupIds: number[], pairs: number[][], db: Db): Promise<Plan<AssignmentMap>> {
+  const state = await loadState(db, groupIds);
   if (state.groups.length !== groupIds.length) throw new Error("ไม่พบกลุ่มเรียนที่ต้องการจัดตาราง");
   const plan = new Map<number, Assignment[]>(groupIds.map((id) => [id, []]));
   const unplaced: Unplaced[] = [];
@@ -278,24 +278,24 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
   return Object.assign(plan, { unplaced, requirements: state.signature });
 }
 
-export async function generateSchedule(classGroupId: number) {
-  const plan = await generate([classGroupId], []);
+export async function generateSchedule(classGroupId: number, db: Db = prisma) {
+  const plan = await generate([classGroupId], [], db);
   return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced, requirements: plan.requirements });
 }
 
-export async function generateSchedulePaired(pairs: number[][]) {
+export async function generateSchedulePaired(pairs: number[][], db: Db = prisma) {
   const groupIds = pairs.flat();
   if (pairs.some((pair) => pair.length !== 2) || new Set(groupIds).size !== groupIds.length) {
     throw new Error("แต่ละคู่ต้องมีสองกลุ่มและกลุ่มต้องไม่ซ้ำกัน");
   }
-  return generate(groupIds, pairs);
+  return generate(groupIds, pairs, db);
 }
 
-export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>) {
-  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), { unplaced: assignments.unplaced, requirements: assignments.requirements }));
+export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>, db = prisma) {
+  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), { unplaced: assignments.unplaced, requirements: assignments.requirements }), db);
 }
 
-export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>) {
+export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = prisma) {
   if (plan.unplaced?.length) {
     const details = plan.unplaced.map((item) =>
       `${item.subjectName} (กลุ่ม ${item.groupIds.join(", ")}): ขาด ${item.missingPeriods} คาบ — ${item.reason}`);
@@ -320,7 +320,7 @@ export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>) {
     }
   }
 
-  await prisma.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
     const state = await loadState(tx, targets);
     if (plan.requirements !== undefined && state.signature !== plan.requirements) {
       throw new Error("Schedule requirements changed");

@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { generateSchedule, saveSchedule, generateSchedulePaired, saveAllSchedules } from "@/lib/scheduler";
 import { isObject, positiveInt } from "../schedules/data";
 
@@ -15,6 +15,9 @@ type GroupResult = {
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   let body: unknown;
   try {
@@ -78,7 +81,7 @@ export async function POST(req: NextRequest) {
   const pairedIds = new Set(pairs.flat());
   if (pairs.length) {
     try {
-      const plan = await generateSchedulePaired(pairs);
+      const plan = await generateSchedulePaired(pairs, prisma);
       if (plan.unplaced.length) {
         for (const group of groups) {
           if (!pairedIds.has(group.id)) continue;
@@ -95,7 +98,7 @@ export async function POST(req: NextRequest) {
           failureKinds.set(group.id, "validation");
         }
       } else {
-        await saveAllSchedules(plan);
+        await saveAllSchedules(plan, prisma);
         for (const group of groups) {
           if (!pairedIds.has(group.id)) continue;
           resultsById.set(group.id, {
@@ -123,7 +126,7 @@ export async function POST(req: NextRequest) {
   for (const group of groups) {
     if (pairedIds.has(group.id) || invalidPairGroupIds.has(group.id)) continue;
     try {
-      const plan = await generateSchedule(group.id);
+      const plan = await generateSchedule(group.id, prisma);
       if (plan.unplaced.length) {
         resultsById.set(group.id, {
           classGroup: group.name,
@@ -135,7 +138,7 @@ export async function POST(req: NextRequest) {
         failureKinds.set(group.id, "validation");
         continue;
       }
-      await saveSchedule(group.id, plan);
+      await saveSchedule(group.id, plan, prisma);
       resultsById.set(group.id, { classGroup: group.name, count: plan.length, success: true });
     } catch (error) {
       console.error("Generate group error:", error);

@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 
 import { useEffect, useState } from "react";
 import { isSubjectEligible } from "@/lib/group-subject-requirements";
@@ -17,7 +18,7 @@ export default function GroupSubjectRequirements({ groupId, groupName }: { group
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(endpoint, { signal: controller.signal })
+    workspaceFetch(endpoint, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error("อ่านรายวิชาไม่ได้");
         return response.json() as Promise<{ subjects: Subject[]; year: number; requirements: Requirement[] }>;
@@ -39,7 +40,7 @@ export default function GroupSubjectRequirements({ groupId, groupName }: { group
     setMessage("");
     setBusy(true);
     try {
-      const response = await fetch(endpoint, {
+      const response = await workspaceFetch(endpoint, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requirements: Object.entries(values).map(([id, count]) => ({
           subjectId: Number(id), periodsPerWeek: Number(count),

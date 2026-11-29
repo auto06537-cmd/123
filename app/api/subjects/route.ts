@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { subjectInput, subjectYearsInput } from "./input";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +8,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   const subjects = await prisma.subject.findMany({ orderBy: { code: "asc" }, include: { eligibleYears: { select: { year: true }, orderBy: { year: "asc" } } } });
   return NextResponse.json(subjects);
@@ -16,6 +19,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   try {
     const body = await req.json().catch(() => null);

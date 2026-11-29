@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Room { id: number; name: string; capacity: number; }
@@ -8,19 +9,19 @@ export default function RoomsPage() {
   const [form, setForm] = useState({ name: "", capacity: "40" });
   const [editId, setEditId] = useState<number | null>(null);
 
-  const load = () => fetch("/api/rooms").then((r) => r.json()).then(setRooms);
+  const load = () => workspaceFetch("/api/rooms").then((r) => r.json()).then(setRooms);
   useEffect(() => { load(); }, []);
 
   const save = async () => {
     const method = editId ? "PUT" : "POST";
     const url = editId ? `/api/rooms/${editId}` : "/api/rooms";
-    await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    await workspaceFetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
     setForm({ name: "", capacity: "40" }); setEditId(null); load();
   };
 
   const del = async (id: number) => {
     if (!confirm("ลบห้องเรียนนี้?")) return;
-    await fetch(`/api/rooms/${id}`, { method: "DELETE" }); load();
+    await workspaceFetch(`/api/rooms/${id}`, { method: "DELETE" }); load();
   };
 
   return (

@@ -50,6 +50,7 @@ function fixture(schedules, classGroups = groups, subjects = [subject]) {
       lockedSlot: { findMany: async () => [] },
     },
   };
+  bindings.resolveBusinessWorkspace = async () => ({ prisma: bindings.prisma, workspaceId: 1 });
   const get = load("route.ts", bindings, "GET");
   return {
     get: query => get({ url: `https://timetable.example/api/validate${query}` }),

@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState, useCallback, useRef } from "react";
 
 interface ClassGroup { id: number; name: string; year: number; }
@@ -43,9 +44,9 @@ export default function EditSchedulePage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/classgroups").then(r => r.json()),
-      fetch("/api/periods").then(r => r.json()),
-      fetch("/api/rooms").then(r => r.json()),
+      workspaceFetch("/api/classgroups").then(r => r.json()),
+      workspaceFetch("/api/periods").then(r => r.json()),
+      workspaceFetch("/api/rooms").then(r => r.json()),
     ]).then(([g, p, r]) => {
       setGroups(g); setPeriods(p); setRooms(r);
       if (g.length > 0) setSelectedGroup(g[0].id);
@@ -53,7 +54,7 @@ export default function EditSchedulePage() {
   }, []);
 
   const loadSchedules = useCallback(async (gid: number) => {
-    const res = await fetch(`/api/schedules?classGroupId=${gid}`);
+    const res = await workspaceFetch(`/api/schedules?classGroupId=${gid}`);
     setSchedules(await res.json());
   }, []);
 
@@ -72,7 +73,7 @@ export default function EditSchedulePage() {
     const run = validationRun.current;
     setValidating(true);
     try {
-      const res = await fetch(`/api/validate${selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
+      const res = await workspaceFetch(`/api/validate${selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
       const data = await res.json();
       if (!res.ok || !Array.isArray(data.issues) || !Number.isSafeInteger(data.missingPeriods)) {
         throw new Error("Invalid validation response");
@@ -93,7 +94,7 @@ export default function EditSchedulePage() {
     setDragOver(null);
     if (dragging.dayOfWeek === targetDay && dragging.period.id === targetPeriodId) return;
 
-    const res = await fetch(`/api/schedules/${dragging.id}`, {
+    const res = await workspaceFetch(`/api/schedules/${dragging.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dayOfWeek: targetDay, periodId: targetPeriodId, roomId: dragging.room.id }),
@@ -114,7 +115,7 @@ export default function EditSchedulePage() {
   // แก้ห้องเรียน
   const saveRoomChange = async () => {
     if (!editingCell || !newRoom) return;
-    const res = await fetch(`/api/schedules/${editingCell.id}`, {
+    const res = await workspaceFetch(`/api/schedules/${editingCell.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dayOfWeek: editingCell.dayOfWeek, periodId: editingCell.period.id, roomId: Number(newRoom) }),
@@ -134,7 +135,7 @@ export default function EditSchedulePage() {
   // ลบคาบ
   const deleteSlot = async (id: number) => {
     if (!confirm("ลบคาบนี้?")) return;
-    await fetch(`/api/schedules/${id}`, { method: "DELETE" });
+    await workspaceFetch(`/api/schedules/${id}`, { method: "DELETE" });
     setMsg("✅ ลบคาบแล้ว");
     if (selectedGroup) loadSchedules(selectedGroup);
     clearValidation();

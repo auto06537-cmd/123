@@ -1,11 +1,14 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { isObject, positiveInt, scheduleInclude } from "../data";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   const id = positiveInt(params.id);
   const body: unknown = await req.json().catch(() => null);
@@ -69,6 +72,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   const id = positiveInt(params.id);
   if (!id) return NextResponse.json({ error: "รหัสคาบไม่ถูกต้อง" }, { status: 400 });

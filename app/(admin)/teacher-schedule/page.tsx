@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Teacher { id: number; code: string; name: string; }
@@ -34,16 +35,16 @@ export default function TeacherSchedulePage() {
   const [summary, setSummary] = useState<{ day: number; count: number }[]>([]);
 
   useEffect(() => {
-    fetch("/api/teachers").then((r) => r.json()).then((data) => {
+    workspaceFetch("/api/teachers").then((r) => r.json()).then((data) => {
       setTeachers(data);
       if (data.length > 0) loadSchedule(data[0]);
     });
-    fetch("/api/periods").then((r) => r.json()).then(setPeriods);
+    workspaceFetch("/api/periods").then((r) => r.json()).then(setPeriods);
   }, []);
 
   const loadSchedule = async (teacher: Teacher) => {
     setSelectedTeacher(teacher);
-    const res = await fetch(`/api/teacher-schedule?teacherId=${teacher.id}`);
+    const res = await workspaceFetch(`/api/teacher-schedule?teacherId=${teacher.id}`);
     const data = await res.json();
     setSchedules(data.schedules ?? []);
     setTotalPeriods(data.total ?? 0);

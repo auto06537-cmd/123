@@ -1,14 +1,15 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import Sidebar from "@/components/Sidebar";
-import { readAdminSession } from "@/lib/auth";
+import { getWorkspaceSession } from "@/lib/workspace-session";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  if (!await readAdminSession({ cookies: cookies() })) redirect("/login");
+  const session = await getWorkspaceSession({ cookies: cookies() });
+  if (!session) redirect("/login");
 
   return (
-    <div className="flex min-h-screen">
-      <Sidebar />
+    <div className="flex min-h-screen" data-timetable-workspace={session.active.id}>
+      <Sidebar workspaceName={session.active.name} />
       <main className="flex-1 p-8 overflow-auto">{children}</main>
     </div>
   );

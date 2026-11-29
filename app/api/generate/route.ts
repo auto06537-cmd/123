@@ -1,12 +1,15 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSchedule, saveSchedule } from "@/lib/scheduler";
-import { prisma } from "@/lib/workspace-prisma";
+import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { isObject, positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "../schedules/data";
 
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
+  const scope = await resolveBusinessWorkspace(req);
+  if ("error" in scope) return scope.error;
+  const { prisma } = scope;
 
   const body: unknown = await req.json().catch(() => null);
   const id = isObject(body) ? positiveInt(body.classGroupId) : undefined;
@@ -16,11 +19,11 @@ export async function POST(req: NextRequest) {
   if (!group) return NextResponse.json({ error: "ไม่พบกลุ่มเรียน" }, { status: 404 });
 
   try {
-    const assignments = await generateSchedule(id);
+    const assignments = await generateSchedule(id, prisma);
     if (assignments.unplaced.length) {
       return NextResponse.json({ error: "จัดตารางไม่ครบ", unplaced: assignments.unplaced }, { status: 422 });
     }
-    await saveSchedule(id, assignments);
+    await saveSchedule(id, assignments, prisma);
     const schedules = await prisma.schedule.findMany({
       where: scheduleForGroup(id), include: scheduleInclude, orderBy: scheduleOrder,
     });

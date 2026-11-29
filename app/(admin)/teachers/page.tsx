@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState } from "react";
 
 interface Subject { id: number; code: string; name: string; }
@@ -24,9 +25,9 @@ export default function TeachersPage() {
 
   const load = async () => {
     const [t, s, p] = await Promise.all([
-      fetch("/api/teachers").then((r) => r.json()),
-      fetch("/api/subjects").then((r) => r.json()),
-      fetch("/api/periods").then((r) => r.json()),
+      workspaceFetch("/api/teachers").then((r) => r.json()),
+      workspaceFetch("/api/subjects").then((r) => r.json()),
+      workspaceFetch("/api/periods").then((r) => r.json()),
     ]);
     setTeachers(t); setSubjects(s);
     setPeriods(p.filter((p: Period & { isLunch: boolean }) => !p.isLunch));
@@ -37,7 +38,7 @@ export default function TeachersPage() {
   const save = async () => {
     const method = editId ? "PUT" : "POST";
     const url = editId ? `/api/teachers/${editId}` : "/api/teachers";
-    const res = await fetch(url, {
+    const res = await workspaceFetch(url, {
       method, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...form, subjectIds: selectedSubjects }),
     });
@@ -45,7 +46,7 @@ export default function TeachersPage() {
     if (!editId) {
       // กำหนดวิชาทันทีหลังสร้าง
       if (selectedSubjects.length > 0) {
-        await fetch(`/api/teachers/${teacher.id}`, {
+        await workspaceFetch(`/api/teachers/${teacher.id}`, {
           method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...form, subjectIds: selectedSubjects }),
         });
@@ -57,7 +58,7 @@ export default function TeachersPage() {
 
   const del = async (id: number) => {
     if (!confirm("ลบครูคนนี้?")) return;
-    await fetch(`/api/teachers/${id}`, { method: "DELETE" }); load();
+    await workspaceFetch(`/api/teachers/${id}`, { method: "DELETE" }); load();
   };
 
   const openDetail = (t: Teacher) => {
@@ -67,7 +68,7 @@ export default function TeachersPage() {
 
   const saveSubjects = async () => {
     if (!selectedTeacher) return;
-    await fetch(`/api/teachers/${selectedTeacher.id}`, {
+    await workspaceFetch(`/api/teachers/${selectedTeacher.id}`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         code: selectedTeacher.code,
@@ -82,7 +83,7 @@ export default function TeachersPage() {
 
   const addBusy = async () => {
     if (!selectedTeacher || !busyForm.periodId) return;
-    await fetch(`/api/teachers/${selectedTeacher.id}/busy`, {
+    await workspaceFetch(`/api/teachers/${selectedTeacher.id}/busy`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(busyForm),
     });
@@ -92,7 +93,7 @@ export default function TeachersPage() {
 
   const removeBusy = async (busyId: number) => {
     if (!selectedTeacher) return;
-    await fetch(`/api/teachers/${selectedTeacher.id}/busy?busyId=${busyId}`, { method: "DELETE" });
+    await workspaceFetch(`/api/teachers/${selectedTeacher.id}/busy?busyId=${busyId}`, { method: "DELETE" });
     load();
   };
 

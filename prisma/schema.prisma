@@ -190,14 +190,17 @@ model Admin {
   password  String
   createdAt DateTime @default(now())
   sessions  AdminSession[]
+  workspaces Workspace[]
 }
 
 model AdminSession {
   tokenHash String   @id
   adminId   Int
+  activeWorkspaceId Int?
   createdAt DateTime @default(now())
   expiresAt DateTime
   admin     Admin    @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  activeWorkspace Workspace? @relation(fields: [activeWorkspaceId], references: [id], onDelete: Restrict)
 
   @@index([adminId])
   @@index([expiresAt])
@@ -219,10 +222,13 @@ model Workspace {
   id          Int                   @id @default(autoincrement())
   name        String
   legacyKey   String?               @unique
+  adminOwnerId Int?
   createdBy   Int?
   createdAt   DateTime              @default(now())
   archivedAt  DateTime?
   creator     UserAccount?          @relation("WorkspaceCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  adminOwner Admin? @relation(fields: [adminOwnerId], references: [id], onDelete: Restrict)
+  activeAdminSessions AdminSession[]
   members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
   subjects Subject[]

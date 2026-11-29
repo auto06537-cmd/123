@@ -1,4 +1,5 @@
 "use client";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 
@@ -31,14 +32,14 @@ export default function PrintPage() {
   const [advisorName, setAdvisorName] = useState("");
 
   useEffect(() => {
-    fetch("/api/classgroups").then(r => r.json()).then(setGroups);
+    workspaceFetch("/api/classgroups").then(r => r.json()).then(setGroups);
   }, []);
 
   useEffect(() => {
     setData(null);
     if (!selectedId) return;
     const controller = new AbortController();
-    fetch(`/api/print-data?classGroupId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
+    workspaceFetch(`/api/print-data?classGroupId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(() => { if (!controller.signal.aborted) setData(null); });

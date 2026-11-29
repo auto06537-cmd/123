@@ -18,7 +18,7 @@ function loader(prisma, scheduler = {}) {
     const use = (name) => {
       if (name === "next/server") return { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
       if (name === "@/lib/auth") return { denyUnlessAdmin: async () => null };
-      if (name === "@/lib/workspace-prisma") return { prisma };
+      if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
       if (name === "@/lib/scheduler") return scheduler;
       return load(join(dirname(file), name + ".ts"));
     };
