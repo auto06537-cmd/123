@@ -902,7 +902,7 @@ export async function rollbackToVersionAsDraft(
 export async function getPublishedTimetable(
   root: PrismaClient,
   workspaceId: number,
-  options: { classGroupId?: number } = {},
+  options: { classGroupId?: number; teacherId?: number } = {},
 ) {
   const pub = await root.workspacePublication.findUnique({
     where: { workspaceId },
@@ -930,6 +930,7 @@ export async function getPublishedTimetable(
       ...(options.classGroupId !== undefined
         ? { groups: { some: { workspaceId, classGroupId: options.classGroupId } } }
         : {}),
+      ...(options.teacherId !== undefined ? { teacherId: options.teacherId } : {}),
     },
     include: { groups: { orderBy: { groupOrder: "asc" } } },
     orderBy: [{ dayOfWeek: "asc" }, { periodNo: "asc" }, { id: "asc" }],
