@@ -38,3 +38,25 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - คัดลอกข้อมูลธุรกิจในธุรกรรมเดียว รวมวิชาตามชั้นปี วิชาต่อกลุ่ม ครูไม่ว่าง คาบล็อก ตารางและกลุ่มเรียนร่วม อ้างอิง ID ของสำเนา ส่วนสมาชิกและคำเชิญไม่คัดลอก
 - ลบได้เฉพาะชุดว่างที่เก็บเข้าคลังและพิมพ์ชื่อให้ตรง ชุดมีข้อมูลใช้การเก็บเข้าคลังและกู้คืน อยู่ระหว่างกำหนดวิธีลบชุดที่มีข้อมูลและเก็บประวัติ
 - Google sign-in, การจัดการคำเชิญและบัญชีครูยังต้องนำมาเชื่อมกับเซสชันของสมาชิกและตรวจสิทธิ์ตามบทบาท การทดสอบบัญชี Google จริงต้องตั้งค่า OAuth และ redirect URI ในสภาพแวดล้อมทดสอบ
+
+## ฐานเซสชัน Google สมาชิก และตัวตรวจสิทธิ์ฝั่งเซิร์ฟเวอร์ (รอบ `codex/phase4-google-members`)
+
+### ไฟล์ที่เพิ่มและแก้ไข
+- `prisma/schema.prisma` และ `prisma/migrations/0008_user_session_teacher_account/migration.sql`: เพิ่มโมเดล `UserSession` (เก็บเฉพาะ SHA-256 hex `tokenHash` ความยาว 64 ตัวอักษร พร้อม `expiresAt` และ `activeWorkspaceId`) และ `TeacherAccount` (ผูก `userId` กับ `[workspaceId, teacherId]` ด้วย FK ประกอบกับ `Teacher` เพื่อป้องกันการผูกครูข้ามชุดงาน) โดยคงข้อมูลเดิมและ `AdminSession` ไว้ครบถ้วน และไม่ผูก Owner ของชุด `legacy` กับบัญชี Google ใดอัตโนมัติ
+- `prisma/workspace-migration.test.cjs`: เพิ่มเทสต์ยืนยันการ migrate ต่อจาก `0000`–`0007` บน SQLite จำลองว่าข้อมูลครู วิชา คาบเรียนร่วม และ `AdminSession` เดิมไม่เปลี่ยน และ `TeacherAccount` ปฏิเสธการผูก `teacherId` ข้ามชุดงาน
+- `lib/auth.ts`: เพิ่มตัวจัดการคุกกี้ `user_session` (`requestUserTokenHash`, `createUserSession`, `readUserSession`, `revokeUserSession`, `setUserSessionCookie`) โดยคง `admin_session` และ `denyUnlessAdmin` เดิมไว้ทั้งหมด
+- `lib/workspace-session.ts`: เพิ่ม `getAuthenticatedSession` เพื่ออ่านได้ทั้ง `admin_session` และ `user_session` (ตรวจ `WorkspaceMember` และ `TeacherAccount` ในชุดที่เลือก โดยไม่ fallback ไปชุด `legacy` สำหรับผู้ใช้ Google) และปรับ `resolveBusinessWorkspace` ให้ปฏิเสธผู้ใช้ที่ไม่มีสิทธิ์หรือบัญชีครูด้วย HTTP 403 พร้อมคง signature ของ `getWorkspaceSession` สำหรับเส้นทาง Admin เดิม
+- `lib/authorization.ts`: สร้างตัวตรวจสิทธิ์ฝั่งเซิร์ฟเวอร์ `authorizeWorkspaceAccess(req, permission, options)` รองรับสิทธิ์ `workspace:manage` (Owner / Admin เดิม), `workspace:write` (Owner / Editor / Admin เดิม), `workspace:read` (Owner / Editor / Viewer / Admin เดิม), และ `teacher:read_own` (บัญชีครูดูได้เฉพาะ `teacherId` ของตนเองในชุดเดียวกัน) พร้อมตรวจ CSRF Origin, `x-timetable-workspace` (คืน 409 เมื่อไม่ตรง), สมาชิกที่ถูกถอน, เซสชันหมดอายุ (401), และไม่ขยายสิทธิ์ Admin เดิมไปยัง Workspace ของบัญชี Google (403)
+- `lib/authorization.test.cjs`: เพิ่มชุดทดสอบร่วมกับ SQLite จำลองและ `PrismaClient` ครอบคลุมบทบาท Owner/Editor/Viewer/TeacherAccount, คนนอกชุด, การถอนสมาชิก, เซสชันหมดอายุ, header ไม่ตรงชุดงาน, การแยกข้อมูลระหว่างชุดงาน, และการปฏิเสธ Admin เดิมในชุดงานของบัญชี Google
+
+### การทดสอบและผลลัพธ์จริง
+- `npx prisma validate` และ `npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma`: ผ่าน ไม่มีส่วนต่างของ schema
+- `npx prisma migrate deploy` บน SQLite จำลอง (สร้างไฟล์ว่างก่อนรันตามแนวทาง QA บน Windows): รันครบ 9 migrations (`0000` ถึง `0008`) สำเร็จ และ `PRAGMA foreign_key_check` คืนค่าว่าง (`[]`)
+- `npm run check` (`tsc --noEmit --incremental false && node --test "app/**/*.test.cjs" "lib/**/*.test.cjs" "prisma/**/*.test.cjs"`): ผ่านทั้งหมด 101/101 เทสต์ (0 fail)
+
+### งานที่ยังค้างสำหรับขั้นถัดไป
+- เส้นทาง Google OIDC (`/api/auth/google/start`, `/api/auth/google/callback`) และการตั้งค่า Google Cloud OAuth ใน staging
+- API จัดการสมาชิกและคำเชิญ (`/api/workspaces/[id]/members`, `/api/workspaces/[id]/invitations`, `/api/invitations/accept`) และการสร้างแถว `OWNER` ใน `WorkspaceMember` เมื่อผู้ใช้ Google สร้าง/คัดลอกชุดงาน
+- การสลับใช้ `authorizeWorkspaceAccess` แทน `denyUnlessAdmin` ใน API ธุรกิจแต่ละกลุ่ม และหน้า UI จัดการสมาชิก/คำเชิญ/ผูกบัญชีครู
+- การจำกัดให้ครูเห็นเฉพาะ "ฉบับเผยแพร่" (Phase 6) และการมอบสิทธิ์ Owner ของชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
+

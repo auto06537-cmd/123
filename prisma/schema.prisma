@@ -86,6 +86,7 @@ model Teacher {
   teacherSubjects TeacherSubject[] // วิชาที่ครูสอนได้
   teacherBusy     TeacherBusy[]   // คาบที่ครูไม่ว่าง
   schedules       Schedule[]
+  accounts        TeacherAccount[] // บัญชี Google ที่ผูกกับครูในชุดเดียวกัน
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, code])
@@ -216,6 +217,8 @@ model UserAccount {
   memberships         WorkspaceMember[]
   invitationsSent     WorkspaceInvitation[] @relation("InvitationSender")
   invitationsAccepted WorkspaceInvitation[] @relation("InvitationRecipient")
+  sessions            UserSession[]
+  teacherAccounts     TeacherAccount[]
 }
 
 model Workspace {
@@ -231,6 +234,8 @@ model Workspace {
   activeAdminSessions AdminSession[]
   members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
+  userSessions UserSession[]
+  teacherAccounts TeacherAccount[]
   subjects Subject[]
   rooms Room[]
   classGroups ClassGroup[]
@@ -300,4 +305,33 @@ model SubjectYear {
 
   @@id([subjectId, year])
   @@index([workspaceId])
+}
+
+// เซสชันของบัญชี Google เก็บเฉพาะ SHA-256 ของ token
+model UserSession {
+  tokenHash         String      @id
+  userId            Int
+  activeWorkspaceId Int?
+  createdAt         DateTime    @default(now())
+  expiresAt         DateTime
+  user              UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeWorkspace   Workspace?  @relation(fields: [activeWorkspaceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// บัญชีครูผูกครูได้เฉพาะในชุดงานเดียวกัน (FK ประกอบ workspaceId + teacherId)
+model TeacherAccount {
+  workspaceId Int
+  teacherId   Int
+  userId      Int
+  createdAt   DateTime    @default(now())
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  teacher     Teacher     @relation(fields: [workspaceId, teacherId], references: [workspaceId, id], onDelete: Cascade)
+  user        UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, teacherId])
+  @@unique([workspaceId, userId])
+  @@index([userId])
 }

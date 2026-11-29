@@ -77,3 +77,80 @@ test("per-group subjects are opt-in and reject duplicate, fractional and orphane
   assert.throws(() => db.exec("INSERT INTO ClassGroupSubject VALUES (21,8,3)"), /UNIQUE/);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
+
+test("0008 migration adds UserSession and TeacherAccount, preserves legacy data, and rejects cross-workspace teacher links", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  preexistingData(db);
+  for (const name of [
+    "0003_workspace_foundation",
+    "0004_class_group_subject_requirements",
+    "0005_workspace_data_scope",
+    "0006_subject_year_eligibility",
+    "0007_admin_workspace_selection",
+  ]) apply(db, name);
+
+  const queries = [
+    "SELECT * FROM Teacher",
+    "SELECT * FROM Subject",
+    "SELECT * FROM TeacherSubject",
+    "SELECT * FROM Schedule",
+    "SELECT * FROM ScheduleGroup ORDER BY classGroupId",
+    "SELECT * FROM Admin",
+    "SELECT * FROM AdminSession",
+    "SELECT * FROM Workspace",
+  ];
+  const before = queries.map(sql => db.prepare(sql).all());
+
+  apply(db, "0008_user_session_teacher_account");
+  assert.deepEqual(queries.map(sql => db.prepare(sql).all()), before);
+
+  const validHash = "a".repeat(64);
+  db.exec(`
+    INSERT INTO UserAccount (id, googleSubject, email, displayName) VALUES
+      (10, 'sub-10', 'teacher1@example.test', 'ครู 1'),
+      (11, 'sub-11', 'teacher2@example.test', 'ครู 2');
+    INSERT INTO Workspace (id, name) VALUES (2, 'เทอม 2');
+    INSERT INTO Teacher (workspaceId, id, code, name) VALUES (2, 6, 'T02', 'ครูชุดสอง');
+  `);
+
+  // UserSession rejects non-hash or wrong-length tokens and unknown users.
+  assert.throws(
+    () => db.exec("INSERT INTO UserSession (tokenHash, userId, expiresAt) VALUES ('raw-token', 10, '2099-01-01')"),
+    /CHECK/,
+  );
+  assert.throws(
+    () => db.exec(`INSERT INTO UserSession (tokenHash, userId, expiresAt) VALUES ('${"Z".repeat(64)}', 10, '2099-01-01')`),
+    /CHECK/,
+  );
+  assert.throws(
+    () => db.exec(`INSERT INTO UserSession (tokenHash, userId, expiresAt) VALUES ('${validHash}', 999, '2099-01-01')`),
+    /FOREIGN KEY/,
+  );
+  db.exec(`INSERT INTO UserSession (tokenHash, userId, activeWorkspaceId, expiresAt) VALUES ('${validHash}', 10, 2, '2099-01-01')`);
+
+  // TeacherAccount allows same-workspace link and rejects cross-workspace teacherId or duplicate user in same workspace.
+  db.exec("INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (1, 5, 10)");
+  db.exec("INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (2, 6, 10)");
+  assert.throws(
+    () => db.exec("INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (2, 5, 11)"),
+    /FOREIGN KEY/,
+  );
+  assert.throws(
+    () => db.exec("INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (1, 6, 11)"),
+    /FOREIGN KEY/,
+  );
+  db.exec("INSERT INTO Teacher (workspaceId, id, code, name) VALUES (1, 7, 'T03', 'ครูอีกคน')");
+  assert.throws(
+    () => db.exec("INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (1, 7, 10)"),
+    /UNIQUE/,
+  );
+
+  // Deleting an empty workspace clears UserSession.activeWorkspaceId.
+  db.exec("DELETE FROM TeacherAccount WHERE workspaceId = 2");
+  db.exec("DELETE FROM Teacher WHERE workspaceId = 2");
+  db.exec("DELETE FROM Workspace WHERE id = 2");
+  assert.equal(db.prepare(`SELECT activeWorkspaceId FROM UserSession WHERE tokenHash = '${validHash}'`).get().activeWorkspaceId, null);
+
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});

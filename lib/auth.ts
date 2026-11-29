@@ -4,6 +4,7 @@ import { prisma } from "./prisma";
 
 const sessionLifetimeMs = 8 * 60 * 60 * 1000;
 const sessionCookieName = "admin_session";
+const userSessionCookieName = "user_session";
 
 export function getAppOrigin(): URL | null {
   const value = process.env.APP_ORIGIN;
@@ -25,9 +26,17 @@ function hashToken(token: string) {
 
 type SessionRequest = { cookies: { get(name: string): { value: string } | undefined } };
 
-export function requestTokenHash(req: SessionRequest) {
-  const token = req.cookies.get(sessionCookieName)?.value;
+function extractTokenHash(req: SessionRequest, cookieName: string) {
+  const token = req.cookies.get(cookieName)?.value;
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? hashToken(token) : null;
+}
+
+export function requestTokenHash(req: SessionRequest) {
+  return extractTokenHash(req, sessionCookieName);
+}
+
+export function requestUserTokenHash(req: SessionRequest) {
+  return extractTokenHash(req, userSessionCookieName);
 }
 
 export async function createAdminSession(adminId: number, req: NextRequest) {
@@ -62,6 +71,56 @@ export async function revokeAdminSession(req: NextRequest) {
 
 export function setAdminSessionCookie(response: NextResponse, origin: URL, value: string, expires: Date) {
   response.cookies.set(sessionCookieName, value, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: origin.protocol === "https:",
+    path: "/",
+    expires,
+  });
+}
+
+export async function createUserSession(userId: number, req: SessionRequest, activeWorkspaceId?: number | null) {
+  const previousHash = requestUserTokenHash(req);
+  const token = randomBytes(32).toString("base64url");
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + sessionLifetimeMs);
+
+  await prisma.$transaction(async (tx) => {
+    if (previousHash) await tx.userSession.deleteMany({ where: { tokenHash: previousHash } });
+    await tx.userSession.create({
+      data: {
+        userId,
+        tokenHash: hashToken(token),
+        activeWorkspaceId: activeWorkspaceId ?? null,
+        createdAt,
+        expiresAt,
+      },
+    });
+  });
+
+  return { token, expiresAt };
+}
+
+export async function readUserSession(req: SessionRequest) {
+  const tokenHash = requestUserTokenHash(req);
+  if (!tokenHash) return null;
+
+  const session = await prisma.userSession.findUnique({
+    where: { tokenHash },
+    select: { userId: true, activeWorkspaceId: true, expiresAt: true },
+  });
+  return session && session.expiresAt.getTime() > Date.now()
+    ? { userId: session.userId, activeWorkspaceId: session.activeWorkspaceId }
+    : null;
+}
+
+export async function revokeUserSession(req: SessionRequest) {
+  const tokenHash = requestUserTokenHash(req);
+  if (tokenHash) await prisma.userSession.deleteMany({ where: { tokenHash } });
+}
+
+export function setUserSessionCookie(response: NextResponse, origin: URL, value: string, expires: Date) {
+  response.cookies.set(userSessionCookieName, value, {
     httpOnly: true,
     sameSite: "lax",
     secure: origin.protocol === "https:",
