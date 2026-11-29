@@ -1,32 +1,41 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
 
-  const { code, name, maxPeriodsPerDay, subjectIds } = await req.json();
+  const body = await req.json().catch(() => null);
   const id = Number(params.id);
+  if (!body || typeof body.code !== "string" || !body.code.trim() ||
+      typeof body.name !== "string" || !body.name.trim() || !Number.isSafeInteger(id) || id <= 0) {
+    return NextResponse.json({ error: "ข้อมูลครูไม่ถูกต้อง" }, { status: 400 });
+  }
+  const { code, name, maxPeriodsPerDay, subjectIds } = body;
+  if (subjectIds !== undefined && (!Array.isArray(subjectIds) || subjectIds.length > 500 ||
+      subjectIds.some((value: unknown) => typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0))) {
+    return NextResponse.json({ error: "รายการรายวิชาไม่ถูกต้อง" }, { status: 400 });
+  }
+  const uniqueSubjects = subjectIds === undefined ? undefined : [...new Set<number>(subjectIds)];
 
   try {
-    // อัปเดตข้อมูลครู
-    const teacher = await prisma.teacher.update({
-      where: { id },
-      data: { code, name, maxPeriodsPerDay: Number(maxPeriodsPerDay) || 4 },
-    });
-
-    // อัปเดตวิชาที่ครูสอน (ลบเก่า → เพิ่มใหม่)
-    if (subjectIds !== undefined) {
-      await prisma.teacherSubject.deleteMany({ where: { teacherId: id } });
-      if (subjectIds.length > 0) {
-        await prisma.teacherSubject.createMany({
-          data: subjectIds.map((sid: number) => ({ teacherId: id, subjectId: sid })),
-        });
+    return await prisma.$transaction(async tx => {
+      if (uniqueSubjects?.length && await tx.subject.count({ where: { id: { in: uniqueSubjects } } }) !== uniqueSubjects.length) {
+        return NextResponse.json({ error: "ไม่พบรายวิชาบางรายการในชุดงาน" }, { status: 422 });
       }
-    }
-
-    return NextResponse.json(teacher);
+      const teacher = await tx.teacher.update({
+        where: { id },
+        data: { code, name, maxPeriodsPerDay: Number(maxPeriodsPerDay) || 4 },
+      });
+      if (uniqueSubjects) {
+        await tx.teacherSubject.deleteMany({ where: { teacherId: id } });
+        if (uniqueSubjects.length) {
+          await tx.teacherSubject.createMany({ data: uniqueSubjects.map(subjectId => ({ teacherId: id, subjectId })) });
+        }
+      }
+      return NextResponse.json(teacher);
+    });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2025") {
       return NextResponse.json({ error: "ไม่พบครู" }, { status: 404 });

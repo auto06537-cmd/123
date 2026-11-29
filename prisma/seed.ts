@@ -31,13 +31,13 @@ async function main() {
     { periodNo: 8, startTime: "16:00", endTime: "17:00" },
   ];
   for (const p of periods) {
-    await prisma.period.upsert({ where: { periodNo: p.periodNo }, update: {}, create: p as any });
+    await prisma.period.upsert({ where: { workspaceId_periodNo: { workspaceId: 1, periodNo: p.periodNo } }, update: {}, create: p as any });
   }
 
   // ========== ห้องเรียน (ทดสอบ) ==========
   const rooms = ["ห้อง 101", "ห้อง 102", "ห้อง 103", "Lab คอม 1", "Lab คอม 2"];
   for (const name of rooms) {
-    await prisma.room.upsert({ where: { name }, update: {}, create: { name } });
+    await prisma.room.upsert({ where: { workspaceId_name: { workspaceId: 1, name } }, update: {}, create: { name } });
   }
 
   // ========== ห้องนักเรียน (ทดสอบ: 3 ชั้นปี ชั้นปีละ 2 กลุ่ม = จับคู่กันพอดี) ==========
@@ -52,7 +52,7 @@ async function main() {
   ];
   for (const g of classGroupsData) {
     await prisma.classGroup.upsert({
-      where: { name: g.name }, update: { year: g.year, pairKey: g.pairKey },
+      where: { workspaceId_name: { workspaceId: 1, name: g.name } }, update: { year: g.year, pairKey: g.pairKey },
       create: { name: g.name, year: g.year, pairKey: g.pairKey, maxEndPeriod: 8 },
     });
   }
@@ -69,15 +69,15 @@ async function main() {
   ];
   for (const s of subjectsData) {
     await prisma.subject.upsert({
-      where: { code: s.code }, update: { isCommon: s.isCommon },
+      where: { workspaceId_code: { workspaceId: 1, code: s.code } }, update: { isCommon: s.isCommon },
       create: s,
     });
   }
 
   // ========== ล็อกคาบกิจกรรม วันพฤหัส คาบ 7-8 (15:00-17:00) ทุกกลุ่ม ==========
   const allGroups = await prisma.classGroup.findMany();
-  const period7 = await prisma.period.findUnique({ where: { periodNo: 7 } });
-  const period8 = await prisma.period.findUnique({ where: { periodNo: 8 } });
+  const period7 = await prisma.period.findUnique({ where: { workspaceId_periodNo: { workspaceId: 1, periodNo: 7 } } });
+  const period8 = await prisma.period.findUnique({ where: { workspaceId_periodNo: { workspaceId: 1, periodNo: 8 } } });
 
   if (period7 && period8) {
     for (const group of allGroups) {

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { denyUnlessAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { prisma, LEGACY_WORKSPACE_ID } from "@/lib/workspace-prisma";
 import { isImportType, maxImportBytes, parseImportRows, type ImportChange } from "@/lib/excel-import-contract";
 import { applyImport, inspectImport } from "@/lib/excel-import-data";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       const { changes, issues, subjectIds } = await inspectImport(tx, type, parsed.rows);
       const expected = tokenFor(changes, subjectIds);
       if (issues.length || !timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"))) throw new StaleImport();
-      await applyImport(tx, type, changes, subjectIds);
+      await applyImport(tx, type, changes, subjectIds, LEGACY_WORKSPACE_ID);
       return {
         added: changes.filter(change => change.action === "add").length,
         updated: changes.filter(change => change.action === "update").length,

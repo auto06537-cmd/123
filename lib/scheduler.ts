@@ -1,5 +1,4 @@
-import type { Prisma } from "@prisma/client";
-import { prisma } from "./prisma";
+import { prisma, type WorkspaceQueries } from "./workspace-prisma";
 import { pairedRequirementMismatch, requiredPeriodsByGroup, requirementSignature } from "./group-subject-requirements";
 
 const DAYS = [1, 2, 3, 4, 5];
@@ -27,7 +26,7 @@ interface Unplaced {
 type Plan<T> = T & { unplaced: Unplaced[]; requirements: string };
 type AssignmentMap = Map<number, Assignment[]>;
 type PendingPlan<T> = T & { unplaced?: Unplaced[]; requirements?: string };
-type Db = Prisma.TransactionClient;
+type Db = WorkspaceQueries;
 
 function slot(day: number, period: number, resource: number) {
   return `${day}-${period}-${resource}`;

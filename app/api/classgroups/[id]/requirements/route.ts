@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { denyUnlessAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject, positiveInt } from "@/app/api/schedules/data";
 

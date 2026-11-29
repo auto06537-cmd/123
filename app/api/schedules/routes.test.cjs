@@ -18,7 +18,7 @@ function loader(prisma, scheduler = {}) {
     const use = (name) => {
       if (name === "next/server") return { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
       if (name === "@/lib/auth") return { denyUnlessAdmin: async () => null };
-      if (name === "@/lib/prisma") return { prisma };
+      if (name === "@/lib/workspace-prisma") return { prisma };
       if (name === "@/lib/scheduler") return scheduler;
       return load(join(dirname(file), name + ".ts"));
     };
@@ -176,6 +176,7 @@ test("class group, room, and teacher PUT return 404 for missing IDs and update e
           return resource.updated;
         },
       },
+      $transaction: async callback => callback(prisma),
       teacherSubject: { deleteMany: async () => {}, createMany: async () => {} },
     };
     const put = loader(prisma)(resource.path).PUT;
@@ -194,8 +195,9 @@ test("class group, room, and teacher PUT return 404 for missing IDs and update e
 test("resource PUT handlers rethrow errors other than Prisma P2025", async () => {
   const unexpected = Object.assign(new Error("database unavailable"), { code: "P1001" });
   for (const [path, model] of [["classgroups/[id]", "classGroup"], ["rooms/[id]", "room"], ["teachers/[id]", "teacher"]]) {
-    const api = loader({ [model]: { update: async () => { throw unexpected; } } })(path);
-    await assert.rejects(() => api.PUT(req({}), params), (error) => error === unexpected);
+    const db = { [model]: { update: async () => { throw unexpected; } }, $transaction: async callback => callback(db) };
+    const api = loader(db)(path);
+    await assert.rejects(() => api.PUT(req({ code: "T7", name: "Teacher" }), params), (error) => error === unexpected);
   }
 });
 
@@ -263,4 +265,15 @@ test("class group DELETE rejects shared memberships and rolls back failed delete
   assert.deepEqual(ordinary.state.schedules, []);
   assert.deepEqual(ordinary.state.lockedSlots, []);
   assert.deepEqual(ordinary.state.groups, []);
+});
+
+test("teacher update with an out-of-scope subject makes no changes", async () => {
+  const db = {
+    $transaction: async callback => callback(db),
+    subject: { count: async () => 0 },
+    teacher: { update: async () => assert.fail("teacher must not be written") },
+    teacherSubject: { deleteMany: async () => assert.fail("old links must not be deleted") },
+  };
+  const result = await loader(db)("teachers/[id]").PUT(req({ code: "T7", name: "Teacher", subjectIds: [123] }), params);
+  assert.equal(result.status, 422);
 });

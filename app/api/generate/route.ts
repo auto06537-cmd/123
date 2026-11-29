@@ -1,7 +1,7 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSchedule, saveSchedule } from "@/lib/scheduler";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 import { isObject, positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "../schedules/data";
 
 export async function POST(req: NextRequest) {

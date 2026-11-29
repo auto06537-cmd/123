@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);

@@ -8,8 +8,10 @@ datasource db {
 }
 
 model Subject {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id             Int              @id @default(autoincrement())
-  code           String           @unique
+  code           String
   name           String
   periodsPerWeek Int
   isCommon       Boolean          @default(false) // true = วิชาสามัญ (เรียนรวม), false = วิชาแผนก (เรียนแยก)
@@ -19,19 +21,29 @@ model Subject {
   lockedSlots    LockedSlot[]
   teacherSubjects TeacherSubject[]
   groupRequirements ClassGroupSubject[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, code])
 }
 
 model Room {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id        Int        @id @default(autoincrement())
-  name      String     @unique
+  name      String
   capacity  Int        @default(40)
   createdAt DateTime   @default(now())
   schedules Schedule[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, name])
 }
 
 model ClassGroup {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id           Int          @id @default(autoincrement())
-  name         String       @unique
+  name         String
   year         Int          @default(1)  // ชั้นปี เช่น 1, 2, 3
   pairKey      String?                   // กลุ่มที่เรียนวิชาสามัญร่วมกัน เช่น "1A" คู่กัน
   scheduleGroups ScheduleGroup[]
@@ -40,56 +52,79 @@ model ClassGroup {
   createdAt    DateTime     @default(now())
   schedules    Schedule[]
   lockedSlots  LockedSlot[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, name])
 }
 
 model Period {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id           Int          @id @default(autoincrement())
-  periodNo     Int          @unique
+  periodNo     Int
   startTime    String
   endTime      String
   isLunch      Boolean      @default(false)
   schedules    Schedule[]
   lockedSlots  LockedSlot[]
   teacherBusy  TeacherBusy[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, periodNo])
 }
 
 // ========== ครู ==========
 model Teacher {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id              Int              @id @default(autoincrement())
-  code            String           @unique  // รหัสครู เช่น "T001"
+  code            String  // รหัสครู เช่น "T001"
   name            String                    // ชื่อ-นามสกุล
   maxPeriodsPerDay Int             @default(4) // สอนได้สูงสุดกี่คาบ/วัน
   createdAt       DateTime         @default(now())
   teacherSubjects TeacherSubject[] // วิชาที่ครูสอนได้
   teacherBusy     TeacherBusy[]   // คาบที่ครูไม่ว่าง
   schedules       Schedule[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, code])
 }
 
 // ครูสอนวิชาไหนได้บ้าง (many-to-many)
 model TeacherSubject {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id        Int     @id @default(autoincrement())
   teacherId Int
   subjectId Int
-  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  subject   Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacher   Teacher @relation(fields: [workspaceId, teacherId], references: [workspaceId, id], onDelete: Cascade)
+  subject   Subject @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Cascade)
 
   @@unique([teacherId, subjectId])
+
+  @@index([workspaceId])
 }
 
 // คาบที่ครูไม่ว่าง
 model TeacherBusy {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id        Int     @id @default(autoincrement())
   teacherId Int
   dayOfWeek Int     // 1=จันทร์...5=ศุกร์
   periodId  Int
   reason    String? // เหตุผล เช่น "ประชุม"
-  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  period    Period  @relation(fields: [periodId], references: [id])
+  teacher   Teacher @relation(fields: [workspaceId, teacherId], references: [workspaceId, id], onDelete: Cascade)
+  period    Period  @relation(fields: [workspaceId, periodId], references: [workspaceId, id], onDelete: Restrict)
 
   @@unique([teacherId, dayOfWeek, periodId])
+
+  @@index([workspaceId])
 }
 
 model Schedule {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id           Int        @id @default(autoincrement())
   dayOfWeek    Int
   isLocked     Boolean    @default(false)
@@ -99,43 +134,53 @@ model Schedule {
   periodId     Int
   teacherId    Int?       // ครูที่สอนคาบนี้ (optional ตอนนี้)
   createdAt    DateTime   @default(now())
-  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id])
-  subject      Subject    @relation(fields: [subjectId], references: [id])
-  room         Room       @relation(fields: [roomId], references: [id])
-  period       Period     @relation(fields: [periodId], references: [id])
-  teacher      Teacher?   @relation(fields: [teacherId], references: [id])
+  classGroup   ClassGroup @relation(fields: [workspaceId, classGroupId], references: [workspaceId, id], onDelete: Restrict)
+  subject      Subject    @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Restrict)
+  room         Room       @relation(fields: [workspaceId, roomId], references: [workspaceId, id], onDelete: Restrict)
+  period       Period     @relation(fields: [workspaceId, periodId], references: [workspaceId, id], onDelete: Restrict)
+  teacher      Teacher?   @relation(fields: [workspaceId, teacherId], references: [workspaceId, id], onDelete: Restrict)
 
   groups       ScheduleGroup[]
 
-  @@unique([id, dayOfWeek, periodId])
+  @@unique([workspaceId, id, dayOfWeek, periodId])
   @@unique([dayOfWeek, roomId, periodId])
   @@unique([dayOfWeek, classGroupId, periodId])
+
+  @@index([workspaceId])
 }
 
 model ScheduleGroup {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   scheduleId   Int
   classGroupId Int
   dayOfWeek    Int
   periodId     Int
-  schedule     Schedule   @relation(fields: [scheduleId, dayOfWeek, periodId], references: [id, dayOfWeek, periodId], onDelete: Cascade, onUpdate: Cascade)
-  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Restrict)
+  schedule     Schedule   @relation(fields: [workspaceId, scheduleId, dayOfWeek, periodId], references: [workspaceId, id, dayOfWeek, periodId], onDelete: Cascade, onUpdate: Cascade)
+  classGroup   ClassGroup @relation(fields: [workspaceId, classGroupId], references: [workspaceId, id], onDelete: Restrict)
 
   @@id([scheduleId, classGroupId])
   @@unique([dayOfWeek, classGroupId, periodId])
+
+  @@index([workspaceId])
 }
 
 model LockedSlot {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   id           Int        @id @default(autoincrement())
   dayOfWeek    Int
   label        String
   classGroupId Int
   subjectId    Int?
   periodId     Int
-  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id])
-  subject      Subject?   @relation(fields: [subjectId], references: [id])
-  period       Period     @relation(fields: [periodId], references: [id])
+  classGroup   ClassGroup @relation(fields: [workspaceId, classGroupId], references: [workspaceId, id], onDelete: Restrict)
+  subject      Subject?   @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Restrict)
+  period       Period     @relation(fields: [workspaceId, periodId], references: [workspaceId, id], onDelete: Restrict)
 
   @@unique([dayOfWeek, classGroupId, periodId])
+
+  @@index([workspaceId])
 }
 
 model Admin {
@@ -179,6 +224,17 @@ model Workspace {
   creator     UserAccount?          @relation("WorkspaceCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
+  subjects Subject[]
+  rooms Room[]
+  classGroups ClassGroup[]
+  periods Period[]
+  teachers Teacher[]
+  teacherSubjects TeacherSubject[]
+  teacherBusy TeacherBusy[]
+  schedules Schedule[]
+  scheduleGroups ScheduleGroup[]
+  lockedSlots LockedSlot[]
+  classGroupSubjects ClassGroupSubject[]
 }
 
 model WorkspaceMember {
@@ -214,12 +270,16 @@ model WorkspaceInvitation {
 }
 
 model ClassGroupSubject {
+  workspaceId Int @default(1)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   classGroupId   Int
   subjectId      Int
   periodsPerWeek Int
-  classGroup     ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
-  subject        Subject    @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  classGroup     ClassGroup @relation(fields: [workspaceId, classGroupId], references: [workspaceId, id], onDelete: Cascade)
+  subject        Subject    @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Restrict)
 
   @@id([classGroupId, subjectId])
   @@index([subjectId])
+
+  @@index([workspaceId])
 }

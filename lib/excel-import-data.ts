@@ -1,9 +1,9 @@
-import type { Prisma } from "@prisma/client";
+import type { WorkspaceQueries } from "./workspace-prisma";
 import { importKey, splitSubjectCodes, type ImportChange, type ImportIssue, type ImportRow, type ImportType } from "./excel-import-contract";
 
 type Fields = Record<string, string>;
 
-export async function inspectImport(tx: Prisma.TransactionClient, type: ImportType, rows: ImportRow[]) {
+export async function inspectImport(tx: WorkspaceQueries, type: ImportType, rows: ImportRow[]) {
   const keyColumn = importKey(type);
   const keys = rows.map(({ values }) => values[keyColumn]);
   const prior = new Map<string, Fields>();
@@ -72,23 +72,23 @@ export async function inspectImport(tx: Prisma.TransactionClient, type: ImportTy
 }
 
 export async function applyImport(
-  tx: Prisma.TransactionClient, type: ImportType, changes: ImportChange[], subjectIds: Map<string, number>,
+  tx: WorkspaceQueries, type: ImportType, changes: ImportChange[], subjectIds: Map<string, number>, workspaceId: number,
 ) {
   for (const change of changes) {
     if (change.action === "unchanged") continue;
     const a = change.after;
     if (type === "subjects") {
       const data = { name: a.name, periodsPerWeek: Number(a.periodsPerWeek), isCommon: a.isCommon === "true", pairedMode: a.pairedMode || null };
-      await tx.subject.upsert({ where: { code: a.code }, create: { code: a.code, ...data }, update: data });
+      await tx.subject.upsert({ where: { workspaceId_code: { workspaceId, code: a.code } }, create: { code: a.code, ...data }, update: data });
     } else if (type === "classgroups") {
       const data = { year: Number(a.year), pairKey: a.pairKey || null, maxEndPeriod: a.maxEndPeriod ? Number(a.maxEndPeriod) : null };
-      await tx.classGroup.upsert({ where: { name: a.name }, create: { name: a.name, ...data }, update: data });
+      await tx.classGroup.upsert({ where: { workspaceId_name: { workspaceId, name: a.name } }, create: { name: a.name, ...data }, update: data });
     } else if (type === "rooms") {
       const data = { capacity: Number(a.capacity) };
-      await tx.room.upsert({ where: { name: a.name }, create: { name: a.name, ...data }, update: data });
+      await tx.room.upsert({ where: { workspaceId_name: { workspaceId, name: a.name } }, create: { name: a.name, ...data }, update: data });
     } else {
       const data = { name: a.name, maxPeriodsPerDay: Number(a.maxPeriodsPerDay) };
-      const teacher = await tx.teacher.upsert({ where: { code: a.code }, create: { code: a.code, ...data }, update: data, select: { id: true } });
+      const teacher = await tx.teacher.upsert({ where: { workspaceId_code: { workspaceId, code: a.code } }, create: { code: a.code, ...data }, update: data, select: { id: true } });
       const existing = new Set(splitSubjectCodes(change.before?.subjectCodes ?? ""));
       for (const code of splitSubjectCodes(a.subjectCodes)) {
         if (existing.has(code)) continue;

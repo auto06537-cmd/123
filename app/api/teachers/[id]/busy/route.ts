@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 
 // เพิ่มคาบไม่ว่างของครู
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {

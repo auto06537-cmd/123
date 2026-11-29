@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 import { positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "./data";
 
 export const dynamic = "force-dynamic";

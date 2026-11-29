@@ -1,6 +1,6 @@
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/workspace-prisma";
 import { positiveInt, scheduleInclude } from "../schedules/data";
 
 import { pairedRequirementMismatch, requiredPeriodsByGroup } from "@/lib/group-subject-requirements";
