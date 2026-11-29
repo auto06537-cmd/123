@@ -28,6 +28,13 @@ type InvitationRow = {
   expiresAt: string;
   createdAt: string;
 };
+type TeacherItem = { id: number; code: string; name: string };
+type TeacherLinkRow = {
+  teacherId: number;
+  userId: number;
+  teacher: TeacherItem;
+  user: { id: number; email: string; displayName: string | null };
+};
 
 export default function WorkspacesPage() {
   const [data, setData] = useState<WorkspaceList | null>(null);
@@ -43,6 +50,11 @@ export default function WorkspacesPage() {
   const [inviteUrl, setInviteUrl] = useState("");
   const [copied, setCopied] = useState(false);
   const [memberMsg, setMemberMsg] = useState("");
+  const [teachers, setTeachers] = useState<TeacherItem[]>([]);
+  const [teacherLinks, setTeacherLinks] = useState<TeacherLinkRow[]>([]);
+  const [selectedTeacherId, setSelectedTeacherId] = useState("");
+  const [teacherEmail, setTeacherEmail] = useState("");
+  const [teacherMsg, setTeacherMsg] = useState("");
 
   async function load(signal?: AbortSignal) {
     const response = await fetch("/api/workspaces", { cache: "no-store", signal });
@@ -52,14 +64,67 @@ export default function WorkspacesPage() {
 
   async function loadMembers(workspaceId: number) {
     setMemberMsg("");
-    const response = await fetch(`/api/workspaces/${workspaceId}/members`, { cache: "no-store" });
-    const result = await response.json();
-    if (!response.ok) {
-      setMemberMsg(result.error || "อ่านรายชื่อสมาชิกไม่ได้");
-      return;
+    setTeacherMsg("");
+    const [membersRes, teachersRes] = await Promise.all([
+      fetch(`/api/workspaces/${workspaceId}/members`, { cache: "no-store" }),
+      fetch(`/api/workspaces/${workspaceId}/teacher-accounts`, { cache: "no-store" }),
+    ]);
+    const membersResult = await membersRes.json();
+    if (!membersRes.ok) {
+      setMemberMsg(membersResult.error || "อ่านรายชื่อสมาชิกไม่ได้");
+    } else {
+      setMembers(membersResult.members);
+      setInvitations(membersResult.invitations);
     }
-    setMembers(result.members);
-    setInvitations(result.invitations);
+    const teachersResult = await teachersRes.json();
+    if (!teachersRes.ok) {
+      setTeacherMsg(teachersResult.error || "อ่านข้อมูลบัญชีครูไม่ได้");
+    } else {
+      setTeachers(teachersResult.teachers);
+      setTeacherLinks(teachersResult.links);
+    }
+  }
+
+  async function linkTeacherAccount(workspaceId: number) {
+    if (busy || !selectedTeacherId || !teacherEmail.trim()) return;
+    setBusy(true);
+    setTeacherMsg("");
+    try {
+      const response = await fetch(`/api/workspaces/${workspaceId}/teacher-accounts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teacherId: Number(selectedTeacherId), email: teacherEmail.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "ผูกบัญชีครูไม่ได้");
+      setSelectedTeacherId("");
+      setTeacherEmail("");
+      await loadMembers(workspaceId);
+    } catch (err) {
+      setTeacherMsg(err instanceof Error ? err.message : "ผูกบัญชีครูไม่ได้");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unlinkTeacherAccount(workspaceId: number, teacherId: number, teacherName: string) {
+    if (busy || !window.confirm(`ยกเลิกการผูกบัญชี Google ของ ${teacherName} หรือไม่?`)) return;
+    setBusy(true);
+    setTeacherMsg("");
+    try {
+      const response = await fetch(`/api/workspaces/${workspaceId}/teacher-accounts`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teacherId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "ยกเลิกการผูกบัญชีครูไม่ได้");
+      await loadMembers(workspaceId);
+    } catch (err) {
+      setTeacherMsg(err instanceof Error ? err.message : "ยกเลิกการผูกบัญชีครูไม่ได้");
+    } finally {
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -366,6 +431,81 @@ export default function WorkspacesPage() {
                                 onClick={() => void revokeInvite(workspace.id, inv.id)}
                               >
                                 ถอนคำเชิญ
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="border-t pt-4 space-y-3">
+                    <h3 className="text-sm font-semibold text-gray-800">ผูกบัญชีครู (TeacherAccount)</h3>
+                    <p className="text-xs text-gray-500">
+                      ผูกครูเดิมในชุดงานนี้กับบัญชี Google ที่ยืนยันแล้วโดยผู้ดูแลเท่านั้น (ห้ามจับคู่จากชื่อ) บัญชีครูจะดูตารางของตนเองได้เฉพาะฉบับเผยแพร่เมื่อเปิดใช้งาน Phase 6
+                    </p>
+                    {!workspace.archivedAt && (
+                      <form
+                        className="flex flex-wrap items-end gap-2"
+                        onSubmit={event => {
+                          event.preventDefault();
+                          void linkTeacherAccount(workspace.id);
+                        }}
+                      >
+                        <label className="flex flex-col gap-1 text-xs">เลือกครูเดิมในชุดงาน
+                          <select
+                            className="rounded border px-2.5 py-1.5 text-sm"
+                            value={selectedTeacherId}
+                            onChange={event => setSelectedTeacherId(event.target.value)}
+                            disabled={busy}
+                            required
+                          >
+                            <option value="">-- เลือกครู --</option>
+                            {teachers
+                              .filter(t => !teacherLinks.some(link => link.teacherId === t.id))
+                              .map(t => (
+                                <option key={t.id} value={t.id}>{t.code} - {t.name}</option>
+                              ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs">อีเมลบัญชี Google ที่ยืนยันแล้ว
+                          <input
+                            type="email"
+                            required
+                            className="rounded border px-2.5 py-1.5 text-sm"
+                            value={teacherEmail}
+                            onChange={event => setTeacherEmail(event.target.value)}
+                            placeholder="teacher@school.ac.th"
+                            disabled={busy}
+                          />
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={busy || !selectedTeacherId || !teacherEmail.trim()}
+                          className="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
+                        >
+                          ยืนยันผูกบัญชีครู
+                        </button>
+                      </form>
+                    )}
+                    {teacherMsg && <p role="alert" className="text-xs text-red-700">{teacherMsg}</p>}
+                    {teacherLinks.length === 0 ? (
+                      <p className="text-xs text-gray-500">ยังไม่มีการผูกบัญชีครูในชุดงานนี้</p>
+                    ) : (
+                      <ul className="divide-y rounded border text-xs">
+                        {teacherLinks.map(link => (
+                          <li key={link.teacherId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                            <span>
+                              <strong>{link.teacher.code} - {link.teacher.name}</strong> ผูกกับ <strong>{link.user.email}</strong>
+                            </span>
+                            {!workspace.archivedAt && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className="text-red-700 hover:underline"
+                                onClick={() => void unlinkTeacherAccount(workspace.id, link.teacherId, link.teacher.name)}
+                              >
+                                ยกเลิกการผูก
                               </button>
                             )}
                           </li>

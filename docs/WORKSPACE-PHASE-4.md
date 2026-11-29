@@ -100,5 +100,26 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
 - ทดสอบบัญชี Google จริงใน staging และการมอบ Owner ชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
 
+## จุดตรวจ C — ผูกบัญชีครู (`TeacherAccount`)
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `app/api/workspaces/[id]/teacher-accounts/route.ts`: API `GET`/`POST`/`DELETE` สำหรับผู้มีสิทธิ์ (`authorizeWorkspaceAccess(..., "workspace:manage")`) ผูกหรือยกเลิกการผูก `UserAccount` ที่ยืนยันแล้ว (ด้วย `userId` หรือ `email` เท่านั้น ห้ามจับคู่จากชื่ออย่างเดียว) กับ `Teacher` เดิมใน Workspace เดียวกัน ปฏิเสธการผูกข้ามชุด (404) และการผูกซ้ำ (409) และล้าง `UserSession.activeWorkspaceId` หากผู้ถูกยกเลิกไม่ได้เป็นสมาชิกอื่นของชุดนั้น
+- `app/(admin)/workspaces/page.tsx`: เพิ่มส่วน "ผูกบัญชีครู (TeacherAccount)" ในแผงจัดการชุดงาน ให้เลือกครูเดิมในชุดและระบุอีเมลบัญชี Google ที่ยืนยันแล้ว พร้อมปุ่มยกเลิกการผูก
+- `app/api/workspaces/teacher-accounts.test.cjs`: ทดสอบการผูก/ยกเลิกการผูกบัญชีครู, การปฏิเสธผูกข้ามชุด/ผูกซ้ำ/จับคู่จากชื่อ, สิทธิ์ `teacher:read_own` ที่หายไปทันทีหลังยกเลิกการผูก, การบล็อกบัญชีครูและ Viewer จาก `resolveBusinessWorkspace` (403), และการที่ Admin เดิมยังเปิด `/api/teacher-schedule` ผ่าน guard เดิมได้
+
+### การทดสอบและผลลัพธ์จริง
+- `node --test app/api/workspaces/teacher-accounts.test.cjs`: ผ่าน 2/2
+- `npm run check`: ผ่านทั้งหมด **112/112** เทสต์ (0 fail)
+
+### จุดเชื่อมสิทธิ์ในไฟล์ที่เว้นให้ Codex (ไม่ได้แก้ไขใน branch นี้)
+- `app/api/generate/route.ts` และ `app/api/generate-all/route.ts`: ปัจจุบันเรียก `denyUnlessAdmin(req)` ก่อน `resolveBusinessWorkspace(req)` เมื่อพร้อมเปิดให้บัญชี Google บทบาท `OWNER`/`EDITOR` สั่งจัดตารางได้ ให้สลับมาใช้ `authorizeWorkspaceAccess(req, "workspace:write")` แทน `denyUnlessAdmin` + `resolveBusinessWorkspace` และเพิ่มเทสต์ยืนยันว่า `EDITOR`/`OWNER`/`LEGACY_ADMIN` สั่งจัดตารางได้ ส่วน `VIEWER`/`TEACHER` ได้ 403
+- `lib/scheduler.ts` และ `app/(admin)/schedules/page.tsx`: ไม่ต้องแก้สิทธิ์ใน `lib/scheduler.ts` เพราะรับ `WorkspaceQueries` ที่จำกัดขอบเขตแล้ว ส่วน `app/(admin)/schedules/page.tsx` ใช้ `workspaceFetch` ส่งหัว `x-timetable-workspace` อยู่แล้ว คงไว้รอรวมกับวงจร Draft/Publish ใน Phase 6
+
+### งานที่ยังค้างเพื่อตรวจรับและขั้นถัดไป
+- ทดสอบ Google Sign-In ด้วยบัญชีจริงใน staging หลังตั้งค่า `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` และลงทะเบียน Authorized Redirect URI `${APP_ORIGIN}/api/auth/google/callback`
+- การมอบสิทธิ์ Owner ของชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
+- การสลับใช้ `authorizeWorkspaceAccess` แทน `denyUnlessAdmin` ใน API ธุรกิจที่เหลือ (รวม `generate` และ `generate-all` ที่เว้นไว้ให้ Codex) และการเปิดให้ครูดูตารางเฉพาะฉบับเผยแพร่ใน Phase 6
+
+
 
 
