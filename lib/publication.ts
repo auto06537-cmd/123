@@ -488,123 +488,136 @@ async function nextVersionNo(tx: TxClient, workspaceId: number): Promise<number>
   return (agg._max.versionNo ?? 0) + 1;
 }
 
+export async function createDraftVersionInTx(
+  tx: TxClient,
+  workspaceId: number,
+  actor: PublicationActor,
+  options: { changeSummary?: string | null; auditExtra?: Record<string, unknown> } = {},
+) {
+  const changeSummary = options.changeSummary?.trim() ? options.changeSummary.trim().slice(0, 200) : null;
+  const entries = await loadCurrentDraftEntries(tx, workspaceId);
+  const contentHash = computeDraftFingerprint(entries);
+  const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries);
+
+  const activePub = await tx.workspacePublication.findUnique({
+    where: { workspaceId },
+    select: { versionId: true },
+  });
+  const versionNo = await nextVersionNo(tx, workspaceId);
+
+  const validationSummary = {
+    valid: validation.valid,
+    complete: validation.complete,
+    errors: validation.errors,
+    warnings: validation.warnings,
+    missingPeriods: validation.missingPeriods,
+    ready: validation.publicationReadiness.ready,
+    blockers: validation.publicationReadiness.blockers,
+    missingReferenceCount: validation.missingReferences.length,
+  };
+
+  const created = await tx.scheduleVersion.create({
+    data: {
+      workspaceId,
+      versionNo,
+      ...actorFields(actor, "createdBy"),
+      basedOnVersionId: activePub?.versionId ?? null,
+      contentHash,
+      validationSummary: JSON.stringify(validationSummary),
+      changeSummary,
+    },
+    select: {
+      id: true,
+      workspaceId: true,
+      versionNo: true,
+      createdAt: true,
+      publishedAt: true,
+      basedOnVersionId: true,
+      restoredFromVersionId: true,
+      contentHash: true,
+      changeSummary: true,
+    },
+  });
+
+  for (const entry of entries) {
+    const savedEntry = await tx.scheduleVersionEntry.create({
+      data: {
+        workspaceId,
+        versionId: created.id,
+        dayOfWeek: entry.dayOfWeek,
+        isLocked: entry.isLocked,
+        periodId: entry.periodId,
+        periodNo: entry.periodNo,
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+        subjectId: entry.subjectId,
+        subjectCode: entry.subjectCode,
+        subjectName: entry.subjectName,
+        roomId: entry.roomId,
+        roomName: entry.roomName,
+        teacherId: entry.teacherId,
+        teacherCode: entry.teacherCode,
+        teacherName: entry.teacherName,
+        primaryClassGroupId: entry.primaryClassGroupId,
+        primaryClassGroupName: entry.primaryClassGroupName,
+      },
+      select: { id: true },
+    });
+
+    if (entry.groups.length > 0) {
+      await tx.scheduleVersionEntryGroup.createMany({
+        data: entry.groups.map((g, idx) => ({
+          workspaceId,
+          entryId: savedEntry.id,
+          groupOrder: idx,
+          classGroupId: g.classGroupId,
+          classGroupName: g.classGroupName,
+          classGroupYear: g.classGroupYear,
+        })),
+      });
+    }
+  }
+
+  const auditEvent = await tx.auditEvent.create({
+    data: {
+      workspaceId,
+      ...actorFields(actor, "actor"),
+      action: "VERSION_DRAFT_CREATED",
+      sourceVersionId: activePub?.versionId ?? null,
+      targetVersionId: created.id,
+      details: JSON.stringify({
+        ...(options.auditExtra ?? {}),
+        versionNo: created.versionNo,
+        entryCount: entries.length,
+        ready: validationSummary.ready,
+        blockers: validationSummary.blockers,
+      }),
+    },
+    select: { id: true },
+  });
+
+  return {
+    version: {
+      ...created,
+      status: "DRAFT" as VersionStatus,
+      entryCount: entries.length,
+      validationSummary,
+    },
+    validation,
+    auditEventId: auditEvent.id,
+    activePublishedVersionId: activePub?.versionId ?? null,
+  };
+}
+
 export async function createDraftVersion(
   root: PrismaClient,
   workspaceId: number,
   actor: PublicationActor,
   options: { changeSummary?: string | null } = {},
 ) {
-  const changeSummary = options.changeSummary?.trim() ? options.changeSummary.trim().slice(0, 200) : null;
-
   return root.$transaction(async tx => {
-    const entries = await loadCurrentDraftEntries(tx, workspaceId);
-    const contentHash = computeDraftFingerprint(entries);
-    const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries);
-
-    const activePub = await tx.workspacePublication.findUnique({
-      where: { workspaceId },
-      select: { versionId: true },
-    });
-    const versionNo = await nextVersionNo(tx, workspaceId);
-
-    const validationSummary = {
-      valid: validation.valid,
-      complete: validation.complete,
-      errors: validation.errors,
-      warnings: validation.warnings,
-      missingPeriods: validation.missingPeriods,
-      ready: validation.publicationReadiness.ready,
-      blockers: validation.publicationReadiness.blockers,
-      missingReferenceCount: validation.missingReferences.length,
-    };
-
-    const created = await tx.scheduleVersion.create({
-      data: {
-        workspaceId,
-        versionNo,
-        ...actorFields(actor, "createdBy"),
-        basedOnVersionId: activePub?.versionId ?? null,
-        contentHash,
-        validationSummary: JSON.stringify(validationSummary),
-        changeSummary,
-      },
-      select: {
-        id: true,
-        workspaceId: true,
-        versionNo: true,
-        createdAt: true,
-        publishedAt: true,
-        basedOnVersionId: true,
-        restoredFromVersionId: true,
-        contentHash: true,
-        changeSummary: true,
-      },
-    });
-
-    for (const entry of entries) {
-      const savedEntry = await tx.scheduleVersionEntry.create({
-        data: {
-          workspaceId,
-          versionId: created.id,
-          dayOfWeek: entry.dayOfWeek,
-          isLocked: entry.isLocked,
-          periodId: entry.periodId,
-          periodNo: entry.periodNo,
-          startTime: entry.startTime,
-          endTime: entry.endTime,
-          subjectId: entry.subjectId,
-          subjectCode: entry.subjectCode,
-          subjectName: entry.subjectName,
-          roomId: entry.roomId,
-          roomName: entry.roomName,
-          teacherId: entry.teacherId,
-          teacherCode: entry.teacherCode,
-          teacherName: entry.teacherName,
-          primaryClassGroupId: entry.primaryClassGroupId,
-          primaryClassGroupName: entry.primaryClassGroupName,
-        },
-        select: { id: true },
-      });
-
-      if (entry.groups.length > 0) {
-        await tx.scheduleVersionEntryGroup.createMany({
-          data: entry.groups.map((g, idx) => ({
-            workspaceId,
-            entryId: savedEntry.id,
-            groupOrder: idx,
-            classGroupId: g.classGroupId,
-            classGroupName: g.classGroupName,
-            classGroupYear: g.classGroupYear,
-          })),
-        });
-      }
-    }
-
-    await tx.auditEvent.create({
-      data: {
-        workspaceId,
-        ...actorFields(actor, "actor"),
-        action: "VERSION_DRAFT_CREATED",
-        sourceVersionId: activePub?.versionId ?? null,
-        targetVersionId: created.id,
-        details: JSON.stringify({
-          versionNo: created.versionNo,
-          entryCount: entries.length,
-          ready: validationSummary.ready,
-          blockers: validationSummary.blockers,
-        }),
-      },
-    });
-
-    return {
-      version: {
-        ...created,
-        status: "DRAFT" as VersionStatus,
-        entryCount: entries.length,
-        validationSummary,
-      },
-      validation,
-    };
+    const { version, validation } = await createDraftVersionInTx(tx, workspaceId, actor, options);
+    return { version, validation };
   }, { timeout: 30000 });
 }
 
