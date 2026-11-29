@@ -7,6 +7,12 @@ interface Issue {
   type: "error" | "warning";
   message: string;
   detail?: string;
+  code?: "GROUP_CONFLICT" | "MISSING_PERIODS";
+  groupId?: number;
+  subjectId?: number;
+  scheduledPeriods?: number;
+  requiredPeriods?: number;
+  missingPeriods?: number;
 }
 
 export const dynamic = "force-dynamic";
@@ -109,18 +115,56 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // ========== 4. ตรวจวิชาไม่ครบจำนวนคาบ ==========
+  // Count actual timetable slots once per group, including shared lessons.
+  const groupSlotEntries = new Map<number, Map<string, Schedule[]>>();
+  const subjectSlots = new Map<number, Map<number, Set<string>>>();
+  const groupsById = new Map(classGroups.map(group => [group.id, group]));
+  for (const row of schedules) {
+    const slotKey = `${row.dayOfWeek}-${row.periodId}`;
+    const groupIds = new Set([row.classGroupId, ...row.groups.map(link => link.classGroupId)]);
+    for (const groupId of groupIds) {
+      if (!groupsById.has(groupId)) continue;
+      const slots = groupSlotEntries.get(groupId) ?? new Map<string, Schedule[]>();
+      const entries = slots.get(slotKey) ?? [];
+      entries.push(row);
+      slots.set(slotKey, entries);
+      groupSlotEntries.set(groupId, slots);
+
+      const bySubject = subjectSlots.get(groupId) ?? new Map<number, Set<string>>();
+      const occupied = bySubject.get(row.subjectId) ?? new Set<string>();
+      occupied.add(slotKey);
+      bySubject.set(row.subjectId, occupied);
+      subjectSlots.set(groupId, bySubject);
+    }
+  }
+
   for (const group of classGroups) {
-    const groupSchedules = schedules.filter(s => belongsTo(s, group.id));
+    for (const entries of groupSlotEntries.get(group.id)?.values() ?? []) {
+      if (entries.length < 2) continue;
+      const [first] = entries;
+      issues.push({
+        type: "error",
+        code: "GROUP_CONFLICT",
+        groupId: group.id,
+        message: `กลุ่มเรียน "${group.name}" มีคาบเรียนซ้อนกัน`,
+        detail: `วันที่ ${first.dayOfWeek} คาบ ${first.period.periodNo}`,
+      });
+    }
     for (const subject of subjects) {
-      const count = groupSchedules.filter(s => s.subjectId === subject.id).length;
-      if (count > 0 && count < subject.periodsPerWeek) {
-        issues.push({
-          type: "warning",
-          message: `ห้อง ${group.name} วิชา "${subject.name}" จัดได้ ${count}/${subject.periodsPerWeek} คาบ`,
-          detail: "อาจไม่มีคาบว่างเพียงพอ",
-        });
-      }
+      const count = subjectSlots.get(group.id)?.get(subject.id)?.size ?? 0;
+      const missing = subject.periodsPerWeek - count;
+      if (missing <= 0) continue;
+      issues.push({
+        type: "warning",
+        code: "MISSING_PERIODS",
+        groupId: group.id,
+        subjectId: subject.id,
+        scheduledPeriods: count,
+        requiredPeriods: subject.periodsPerWeek,
+        missingPeriods: missing,
+        message: `ห้อง ${group.name} วิชา "${subject.name}" จัดได้ ${count}/${subject.periodsPerWeek} คาบ`,
+        detail: count === 0 ? `ยังไม่มีคาบในตาราง · ขาด ${missing} คาบ` : `จำนวนคาบยังไม่ครบ · ขาด ${missing} คาบ`,
+      });
     }
   }
 
@@ -154,5 +198,6 @@ export async function GET(req: NextRequest) {
   const errors = issues.filter(i => i.type === "error").length;
   const warnings = issues.filter(i => i.type === "warning").length;
 
-  return NextResponse.json({ issues, errors, warnings, valid: errors === 0 });
+  const missingPeriods = issues.reduce((total, issue) => total + (issue.missingPeriods ?? 0), 0);
+  return NextResponse.json({ issues, errors, warnings, valid: errors === 0, complete: missingPeriods === 0, missingPeriods });
 }

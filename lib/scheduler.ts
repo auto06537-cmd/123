@@ -162,8 +162,22 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
     }
     const blocked = new Set<string>();
 
+    function gapPenalty(day: number, periodIds: number[]) {
+      const occupied = periods.map(period => periodIds.includes(period.id) || state.groupSlots.has(slot(day, period.id, ids[0])));
+      const first = occupied.indexOf(true);
+      const last = occupied.lastIndexOf(true);
+      let gap = 0;
+      let penalty = 0;
+      for (let index = first + 1; index < last; index++) {
+        gap = occupied[index] ? 0 : gap + 1;
+        if (gap > 2) penalty++;
+      }
+      return penalty;
+    }
+
     function place(size: number) {
       blocked.clear();
+      let fallback: { penalty: number; commit: () => void } | undefined;
       for (const day of shuffle(DAYS)) {
         if (!paired && (daily.get(day) ?? 0) + size > 2) {
           blocked.add("ครบเพดานคาบรายวิชาต่อวัน");
@@ -178,14 +192,6 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
             blocked.add("กลุ่มไม่ว่าง คาบล็อก หรือเกินคาบเลิกเรียน");
             continue;
           }
-          if (!paired) {
-            const occupied = periods.map((p) => periodIds.includes(p.id) || state.groupSlots.has(slot(day, p.id, ids[0])));
-            const gaps = occupied.slice(occupied.indexOf(true), occupied.lastIndexOf(true) + 1).join(",");
-            if (gaps.includes("false,false,false")) {
-              blocked.add("ช่วงว่างระหว่างคาบยาวเกินกำหนด");
-              continue;
-            }
-          }
           const rooms = state.rooms.filter((room) => periodIds.every((pid) => state.roomFree(room.id, day, pid)));
           if (rooms.length < resourceCount) {
             blocked.add("ห้องว่างไม่พอ");
@@ -196,18 +202,29 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
             blocked.add("ครูว่างไม่พอหรือถึงเพดานสอนรายวัน");
             continue;
           }
-          for (const periodId of periodIds) {
-            for (let i = 0; i < resourceCount; i++) {
-              add({
-                classGroupId: ids[i], sharedGroupId: paired && !separate ? ids[1] : undefined,
-                pairedMode: paired ? (separate ? "SEPARATE_ROOMS" : "SHARED_ROOM") : undefined,
-                subjectId: subject.id, roomId: rooms[i].id, teacherId: teachers[i], dayOfWeek: day, periodId,
-              });
+          const commit = () => {
+            for (const periodId of periodIds) {
+              for (let i = 0; i < resourceCount; i++) {
+                add({
+                  classGroupId: ids[i], sharedGroupId: paired && !separate ? ids[1] : undefined,
+                  pairedMode: paired ? (separate ? "SEPARATE_ROOMS" : "SHARED_ROOM") : undefined,
+                  subjectId: subject.id, roomId: rooms[i].id, teacherId: teachers[i], dayOfWeek: day, periodId,
+                });
+              }
             }
+            daily.set(day, (daily.get(day) ?? 0) + size);
+          };
+          const penalty = paired ? 0 : gapPenalty(day, periodIds);
+          if (penalty === 0) {
+            commit();
+            return true;
           }
-          daily.set(day, (daily.get(day) ?? 0) + size);
-          return true;
+          if (!fallback || penalty < fallback.penalty) fallback = { penalty, commit };
         }
+      }
+      if (fallback) {
+        fallback.commit();
+        return true;
       }
       return false;
     }
@@ -218,7 +235,7 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
       if (place(2)) remaining -= 2;
     }
     while (remaining > 0 && place(1)) remaining--;
-    report(remaining, [...blocked].join(" / ") || "ไม่มีคาบสอนให้จัด");
+    report(remaining, [...blocked].sort().join(" / ") || "ไม่มีคาบสอนให้จัด");
   }
 
   for (const pair of pairs) {

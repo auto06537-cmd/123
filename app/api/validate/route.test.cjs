@@ -89,3 +89,38 @@ test("malformed IDs are rejected before any schedule query", async () => {
   assert.equal(f.reads(), 0);
   assert.equal((await f.get("?classGroupId=99")).status, 404);
 });
+
+test("reports zero scheduled periods as incomplete with an exact missing count", async () => {
+  const result = await fixture([]).get("?classGroupId=1");
+  assert.equal(result.valid, true);
+  assert.equal(result.complete, false);
+  assert.equal(result.missingPeriods, 2);
+  const issue = result.issues[0];
+  assert.equal(issue.code, "MISSING_PERIODS");
+  assert.equal(issue.groupId, 1);
+  assert.equal(issue.subjectId, 1);
+  assert.equal(issue.scheduledPeriods, 0);
+  assert.equal(issue.requiredPeriods, 2);
+  assert.match(issue.detail, /ยังไม่มีคาบ.*ขาด 2 คาบ/);
+});
+
+test("a distinct lesson overlapping a shared member is a group conflict and does not inflate the count", async () => {
+  const shared = lesson(groups[0], 1, [groups[0], groups[1]], 1);
+  const duplicate = lesson(groups[1], 1, [], 2);
+  const result = await fixture([shared, duplicate]).get("?classGroupId=2");
+  assert.equal(result.valid, false);
+  assert.equal(result.missingPeriods, 1);
+  assert.equal(result.errors, 1);
+  assert.equal(result.issues.find(issue => issue.code === "GROUP_CONFLICT").groupId, 2);
+  assert.equal(result.issues.find(issue => issue.code === "MISSING_PERIODS").scheduledPeriods, 1);
+});
+
+test("two distinct shared slots satisfy both groups without counting membership twice", async () => {
+  const result = await fixture([
+    lesson(groups[0], 1, [groups[0], groups[1]]),
+    lesson(groups[0], 2, [groups[0], groups[1]]),
+  ]).get("?classGroupId=2");
+  assert.equal(result.valid, true);
+  assert.equal(result.complete, true);
+  assert.equal(result.missingPeriods, 0);
+});

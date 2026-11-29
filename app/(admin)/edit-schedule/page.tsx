@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 
 interface ClassGroup { id: number; name: string; year: number; }
 interface Period { id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean; }
@@ -32,6 +32,9 @@ export default function EditSchedulePage() {
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [validating, setValidating] = useState(false);
+  const [missingPeriods, setMissingPeriods] = useState<number | null>(null);
+  const [validationError, setValidationError] = useState("");
+  const validationRun = useRef(0);
   const [dragging, setDragging] = useState<Schedule | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
@@ -56,12 +59,32 @@ export default function EditSchedulePage() {
 
   useEffect(() => { if (selectedGroup) loadSchedules(selectedGroup); }, [selectedGroup]);
 
-  const validate = async () => {
-    setValidating(true);
-    const res = await fetch(`/api/validate${selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
-    const data = await res.json();
-    setIssues(data.issues);
+  const clearValidation = () => {
+    validationRun.current++;
+    setIssues([]);
+    setMissingPeriods(null);
+    setValidationError("");
     setValidating(false);
+  };
+
+  const validate = async () => {
+    clearValidation();
+    const run = validationRun.current;
+    setValidating(true);
+    try {
+      const res = await fetch(`/api/validate${selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.issues) || !Number.isSafeInteger(data.missingPeriods)) {
+        throw new Error("Invalid validation response");
+      }
+      if (run !== validationRun.current) return;
+      setIssues(data.issues);
+      setMissingPeriods(data.missingPeriods);
+    } catch {
+      if (run === validationRun.current) setValidationError("ตรวจสอบตารางไม่ได้ กรุณาลองอีกครั้ง");
+    } finally {
+      if (run === validationRun.current) setValidating(false);
+    }
   };
 
   // ย้ายคาบ (drop)
@@ -79,7 +102,7 @@ export default function EditSchedulePage() {
     if (res.ok) {
       setMsg("✅ ย้ายคาบสำเร็จ");
       if (selectedGroup) loadSchedules(selectedGroup);
-      setIssues([]);
+      clearValidation();
     } else {
       const err = await res.json();
       setMsg("❌ " + err.error);
@@ -99,7 +122,7 @@ export default function EditSchedulePage() {
     if (res.ok) {
       setMsg("✅ เปลี่ยนห้องเรียนสำเร็จ");
       if (selectedGroup) loadSchedules(selectedGroup);
-      setIssues([]);
+      clearValidation();
     } else {
       const err = await res.json();
       setMsg("❌ " + err.error);
@@ -114,7 +137,7 @@ export default function EditSchedulePage() {
     await fetch(`/api/schedules/${id}`, { method: "DELETE" });
     setMsg("✅ ลบคาบแล้ว");
     if (selectedGroup) loadSchedules(selectedGroup);
-    setIssues([]);
+    clearValidation();
     setTimeout(() => setMsg(""), 3000);
   };
 
@@ -162,12 +185,19 @@ export default function EditSchedulePage() {
               </div>
             ))}
           </div>
-          {issues.filter(i => i.type === "error").length === 0 && (
+          {issues.every(i => i.type !== "error") && missingPeriods === 0 && (
             <div className="mt-2 text-sm text-emerald-700">✅ ไม่มีข้อผิดพลาด มีแค่คำเตือนบางอย่าง</div>
           )}
         </div>
       )}
-      {issues.length === 0 && !validating && (
+            {missingPeriods !== null && missingPeriods > 0 && (
+        <p className="mb-5 text-sm font-medium text-amber-800">จำนวนคาบยังไม่ครบ · ขาดรวม {missingPeriods} คาบ</p>
+      )}
+      {missingPeriods === 0 && issues.length === 0 && (
+        <p role="status" className="mb-5 text-sm text-emerald-700">ตรวจแล้ว คาบครบและไม่มีข้อผิดพลาด</p>
+      )}
+      {validationError && <p role="alert" className="mb-5 text-sm text-red-700">{validationError}</p>}
+      {missingPeriods === null && !validationError && !validating && (
         <div className="mb-5 text-xs text-gray-400">กด "ตรวจสอบตาราง" เพื่อตรวจหาความผิดพลาด</div>
       )}
 
@@ -181,7 +211,7 @@ export default function EditSchedulePage() {
               <div className="text-xs text-gray-400 mb-1">ปวช.{y}</div>
               <div className="flex gap-2 flex-wrap">
                 {yGroups.map(g => (
-                  <button key={g.id} onClick={() => { setSelectedGroup(g.id); setIssues([]); }}
+                  <button key={g.id} onClick={() => { setSelectedGroup(g.id); clearValidation(); }}
                     className={`px-4 py-1.5 rounded-full text-sm border transition-colors ${
                       selectedGroup === g.id ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300"
                     }`}>
