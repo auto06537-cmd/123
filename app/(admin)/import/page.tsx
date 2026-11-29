@@ -19,12 +19,12 @@ const TEMPLATES: Template[] = [
     type: "subjects",
     label: "รายวิชา",
     icon: "📚",
-    columns: ["code", "name", "periodsPerWeek", "isCommon"],
+    columns: ["code", "name", "periodsPerWeek", "isCommon", "eligibleYears"],
     example: [
       { code: "20000-1101", name: "ภาษาไทยพื้นฐาน", periodsPerWeek: "2", isCommon: "สามัญ" },
-      { code: "21901-2007", name: "เทคโนโลยีระบบสมองกล", periodsPerWeek: "3", isCommon: "แผนก" },
+      { code: "21901-2007", name: "เทคโนโลยีระบบสมองกล", periodsPerWeek: "3", isCommon: "แผนก", eligibleYears: "2,3" },
     ],
-    notes: ["isCommon ใส่ สามัญ หรือ แผนก", "ถ้ารหัสซ้ำจะอัปเดตข้อมูลแทน"],
+    notes: ["isCommon ใส่ สามัญ หรือ แผนก", "eligibleYears ระบุ 1,2,3 ตามชั้นปีที่เปิดให้เรียน เว้นว่างเพื่อคงค่าเดิมหรือเปิดทุกชั้นสำหรับวิชาใหม่"],
   },
   {
     type: "classgroups",
@@ -37,6 +37,20 @@ const TEMPLATES: Template[] = [
       { name: "2ชทส1", year: "2", pairKey: "2A", maxEndPeriod: "8" },
     ],
     notes: ["pairKey คู่เดียวกัน = เรียนวิชาสามัญพร้อมกัน", "maxEndPeriod ปล่อยว่างได้ถ้าไม่จำกัด"],
+  },
+  {
+    type: "requirements",
+    label: "วิชาที่กลุ่มต้องเรียน",
+    icon: "📋",
+    columns: ["groupName", "subjectCode", "periodsPerWeek"],
+    example: [
+      { groupName: "1ชทส1", subjectCode: "20000-1101", periodsPerWeek: "2" },
+    ],
+    notes: [
+      "เพิ่มกลุ่มและวิชาก่อนนำเข้า ใช้ชื่อกลุ่มและรหัสวิชาตรงกับในระบบ",
+      "กลุ่มที่ระบุรายวิชาครั้งแรกจะจัดเฉพาะรายการที่กำหนด ให้ใส่ทุกวิชาที่ต้องเรียน",
+      "นำเข้าเพื่อเพิ่มหรือแก้จำนวนคาบ หากต้องการลบรายการให้ใช้หน้าห้องนักเรียน",
+    ],
   },
   {
     type: "rooms",
@@ -177,7 +191,7 @@ export default function ImportPage() {
                     <td className="p-2">{change.key}</td>
                     <td className="p-2">{actionNames[change.action]}</td>
                     {[change.before, change.after].map((values, index) => (
-                      <td key={index} className="p-2">{values ? Object.entries(values).map(([column, value]) =>
+                      <td key={index} className="p-2">{values ? Object.entries(values).filter(([column]) => column !== "classGroupId" && column !== "subjectId").map(([column, value]) =>
                         <div key={column}>{column}: {value || "—"}</div>) : "—"}</td>
                     ))}
                   </tr>

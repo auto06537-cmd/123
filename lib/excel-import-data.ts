@@ -1,6 +1,8 @@
 import type { WorkspaceQueries } from "./workspace-prisma";
 import { importKey, splitSubjectCodes, type ImportChange, type ImportIssue, type ImportRow, type ImportType } from "./excel-import-contract";
 
+import { isSubjectEligible } from "./group-subject-requirements";
+
 type Fields = Record<string, string>;
 
 export async function inspectImport(tx: WorkspaceQueries, type: ImportType, rows: ImportRow[]) {
@@ -10,10 +12,23 @@ export async function inspectImport(tx: WorkspaceQueries, type: ImportType, rows
   const subjectIds = new Map<string, number>();
   const issues: ImportIssue[] = [];
   if (type === "subjects") {
-    const data = await tx.subject.findMany({ where: { code: { in: keys } } });
+    const data = await tx.subject.findMany({
+      where: { code: { in: keys } },
+      include: {
+        eligibleYears: { orderBy: { year: "asc" } },
+        groupRequirements: { select: { classGroup: { select: { year: true } } } },
+      },
+    });
+    const byCode = new Map(data.map(subject => [subject.code, subject]));
+    for (const { row, values } of rows) {
+      const years = values.eligibleYears?.split(",").map(Number);
+      if (years?.length && values.eligibleYears && byCode.get(values.code)?.groupRequirements.some(entry => !years.includes(entry.classGroup.year))) {
+        issues.push({ row, column: "eligibleYears", message: "บางกลุ่มที่กำหนดให้เรียนวิชานี้อยู่นอกชั้นปีที่ระบุ" });
+      }
+    }
     for (const item of data) prior.set(item.code, {
       code: item.code, name: item.name, periodsPerWeek: String(item.periodsPerWeek),
-      isCommon: String(item.isCommon), pairedMode: item.pairedMode ?? "",
+      isCommon: String(item.isCommon), pairedMode: item.pairedMode ?? "", eligibleYears: item.eligibleYears.map(rule => rule.year).join(","),
     });
   } else if (type === "classgroups") {
     const [data, periods] = await Promise.all([
@@ -30,6 +45,38 @@ export async function inspectImport(tx: WorkspaceQueries, type: ImportType, rows
         issues.push({ row, column: "maxEndPeriod", message: "ไม่พบคาบสิ้นสุดที่เปิดให้เรียน" });
       }
     }
+  } else if (type === "requirements") {
+    const groupNames = [...new Set(rows.map(({ values }) => values.groupName))];
+    const subjectCodes = [...new Set(rows.map(({ values }) => values.subjectCode))];
+    const [groups, subjects] = await Promise.all([
+      tx.classGroup.findMany({ where: { name: { in: groupNames } }, include: { subjectRequirements: true } }),
+      tx.subject.findMany({ where: { code: { in: subjectCodes } }, include: { eligibleYears: true } }),
+    ]);
+    const groupByName = new Map(groups.map(group => [group.name, group]));
+    const subjectByCode = new Map(subjects.map(subject => [subject.code, subject]));
+    const existing = new Map(groups.flatMap(group => group.subjectRequirements.map(req =>
+      [JSON.stringify([group.id, req.subjectId]), req.periodsPerWeek] as const)));
+    const changes: ImportChange[] = [];
+    for (const { row, values } of rows) {
+      const group = groupByName.get(values.groupName);
+      const subject = subjectByCode.get(values.subjectCode);
+      if (!group) issues.push({ row, column: "groupName", message: "ไม่พบกลุ่มเรียนในชุดงาน" });
+      if (!subject) issues.push({ row, column: "subjectCode", message: "ไม่พบรหัสวิชาในชุดงาน" });
+      if (!group || !subject) continue;
+      if (!isSubjectEligible(subject, group.year)) {
+        issues.push({ row, column: "subjectCode", message: "วิชานี้ไม่เปิดให้ชั้นปีของกลุ่ม" });
+        continue;
+      }
+      const after = { ...values, classGroupId: String(group.id), subjectId: String(subject.id) };
+      const key = JSON.stringify([group.id, subject.id]);
+      const count = existing.get(key);
+      changes.push({
+        row, key: `${group.name} · ${subject.code}`, after,
+        before: count === undefined ? null : { ...after, periodsPerWeek: String(count) },
+        action: count === undefined ? "add" : String(count) === values.periodsPerWeek ? "unchanged" : "update",
+      });
+    }
+    return { changes, issues, subjectIds };
   } else if (type === "rooms") {
     const data = await tx.room.findMany({ where: { name: { in: keys } } });
     for (const item of data) prior.set(item.name, { name: item.name, capacity: String(item.capacity) });
@@ -53,7 +100,8 @@ export async function inspectImport(tx: WorkspaceQueries, type: ImportType, rows
     }
   }
   const defaults: Record<ImportType, Fields> = {
-    subjects: { isCommon: "false", pairedMode: "" },
+    subjects: { isCommon: "false", pairedMode: "", eligibleYears: "" },
+    requirements: {},
     classgroups: { pairKey: "", maxEndPeriod: "" },
     rooms: { capacity: "40" },
     teachers: { maxPeriodsPerDay: "4", subjectCodes: "" },
@@ -79,7 +127,20 @@ export async function applyImport(
     const a = change.after;
     if (type === "subjects") {
       const data = { name: a.name, periodsPerWeek: Number(a.periodsPerWeek), isCommon: a.isCommon === "true", pairedMode: a.pairedMode || null };
-      await tx.subject.upsert({ where: { workspaceId_code: { workspaceId, code: a.code } }, create: { code: a.code, ...data }, update: data });
+      const subject = await tx.subject.upsert({
+        where: { workspaceId_code: { workspaceId, code: a.code } },
+        create: { code: a.code, ...data }, update: data, select: { id: true },
+      });
+      if (a.eligibleYears !== (change.before?.eligibleYears ?? "")) {
+        await tx.subjectYear.deleteMany({ where: { subjectId: subject.id } });
+        if (a.eligibleYears) {
+          await tx.subjectYear.createMany({ data: a.eligibleYears.split(",").map(year => ({ subjectId: subject.id, year: Number(year) })) });
+        }
+      }
+    } else if (type === "requirements") {
+      const keys = { classGroupId: Number(a.classGroupId), subjectId: Number(a.subjectId) };
+      const data = { periodsPerWeek: Number(a.periodsPerWeek) };
+      await tx.classGroupSubject.upsert({ where: { classGroupId_subjectId: keys }, create: { ...keys, ...data }, update: data });
     } else if (type === "classgroups") {
       const data = { year: Number(a.year), pairKey: a.pairKey || null, maxEndPeriod: a.maxEndPeriod ? Number(a.maxEndPeriod) : null };
       await tx.classGroup.upsert({ where: { workspaceId_name: { workspaceId, name: a.name } }, create: { name: a.name, ...data }, update: data });

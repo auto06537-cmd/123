@@ -1,7 +1,8 @@
 export const importColumns = {
-  subjects: ["code", "name", "periodsPerWeek", "isCommon"],
+  subjects: ["code", "name", "periodsPerWeek", "isCommon", "eligibleYears"],
   classgroups: ["name", "year", "pairKey", "maxEndPeriod"],
   rooms: ["name", "capacity"],
+  requirements: ["groupName", "subjectCode", "periodsPerWeek"],
   teachers: ["code", "name", "maxPeriodsPerDay", "subjectCodes"],
 } as const;
 
@@ -41,7 +42,7 @@ export function splitSubjectCodes(value: string) {
 
 export function parseImportRows(type: ImportType, headers: unknown, input: unknown) {
   const columns: readonly string[] = importColumns[type];
-  const required = columns.slice(0, type === "subjects" ? 3 : type === "rooms" ? 1 : 2);
+  const required = columns.slice(0, (type === "subjects" || type === "requirements") ? 3 : type === "rooms" ? 1 : 2);
   const issues: ImportIssue[] = [];
   const rows: ImportRow[] = [];
   if (!Array.isArray(headers) || headers.length > 20 || !Array.isArray(input) || input.length > maxImportRows) return null;
@@ -80,8 +81,10 @@ export function parseImportRows(type: ImportType, headers: unknown, input: unkno
     for (const column of required) {
       if (values[column] === "") bad(column, "ต้องระบุค่า");
     }
-    const keyColumn = importKey(type);
-    const key = values[keyColumn];
+    const keyColumn = type === "requirements" ? "subjectCode" : importKey(type);
+    const key = type === "requirements"
+      ? values.groupName && values.subjectCode && JSON.stringify([values.groupName, values.subjectCode])
+      : values[keyColumn];
     if (key && seen.has(key)) bad(keyColumn, "คีย์นี้ซ้ำในไฟล์");
     if (key) seen.add(key);
     for (const column of ["periodsPerWeek", "year", "maxEndPeriod", "capacity", "maxPeriodsPerDay"]) {
@@ -96,6 +99,12 @@ export function parseImportRows(type: ImportType, headers: unknown, input: unkno
       if (["สามัญ", "true"].includes(value)) values.isCommon = "true";
       else if (["แผนก", "false"].includes(value)) values.isCommon = "false";
       else bad("isCommon", "ระบุ สามัญ หรือ แผนก");
+    }
+    if (values.eligibleYears) {
+      const years = values.eligibleYears.split(",").map(year => year.trim());
+      if (years.some(year => !/^[1-3]$/.test(year))) {
+        bad("eligibleYears", "ระบุชั้นปี 1–3 คั่นด้วยจุลภาค");
+      } else values.eligibleYears = [...new Set(years)].sort().join(",");
     }
     if (values.subjectCodes) {
       const codes = splitSubjectCodes(values.subjectCodes);
