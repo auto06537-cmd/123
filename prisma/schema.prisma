@@ -154,3 +154,59 @@ model AdminSession {
   @@index([adminId])
   @@index([expiresAt])
 }
+
+model UserAccount {
+  id                  Int                   @id @default(autoincrement())
+  googleSubject       String                @unique
+  email               String                @unique
+  displayName         String?
+  createdAt           DateTime              @default(now())
+  workspaces          Workspace[]           @relation("WorkspaceCreator")
+  memberships         WorkspaceMember[]
+  invitationsSent     WorkspaceInvitation[] @relation("InvitationSender")
+  invitationsAccepted WorkspaceInvitation[] @relation("InvitationRecipient")
+}
+
+model Workspace {
+  id          Int                   @id @default(autoincrement())
+  name        String
+  legacyKey   String?               @unique
+  createdBy   Int?
+  createdAt   DateTime              @default(now())
+  archivedAt  DateTime?
+  creator     UserAccount?          @relation("WorkspaceCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  members     WorkspaceMember[]
+  invitations WorkspaceInvitation[]
+}
+
+model WorkspaceMember {
+  workspaceId Int
+  userId      Int
+  role        String
+  joinedAt    DateTime    @default(now())
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([workspaceId, userId])
+  @@index([userId, workspaceId])
+}
+
+model WorkspaceInvitation {
+  id               Int          @id @default(autoincrement())
+  workspaceId      Int
+  email            String
+  role             String
+  tokenHash        String       @unique
+  invitedBy        Int
+  status           String       @default("PENDING")
+  acceptedByUserId Int?
+  acceptedAt       DateTime?
+  expiresAt        DateTime
+  createdAt        DateTime     @default(now())
+  workspace        Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sender           UserAccount  @relation("InvitationSender", fields: [invitedBy], references: [id], onDelete: Restrict)
+  recipient        UserAccount? @relation("InvitationRecipient", fields: [acceptedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, email, status])
+  @@index([email, status])
+}
