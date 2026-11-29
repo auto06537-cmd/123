@@ -341,3 +341,18 @@ model TeacherAccount {
   @@unique([workspaceId, userId])
   @@index([userId])
 }
+
+// คำขอสมัครด้วยอีเมลที่รอการยืนยันด้วยลิงก์ใช้ครั้งเดียว (ไม่จองอีเมลใน UserAccount จนกว่าจะยืนยัน)
+model PendingRegistration {
+  id           Int       @id @default(autoincrement())
+  email        String
+  passwordHash String
+  displayName  String?
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([email, consumedAt])
+  @@index([expiresAt])
+}

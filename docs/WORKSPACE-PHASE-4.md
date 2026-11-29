@@ -157,3 +157,15 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - **Google Sign-In กับบัญชีจริงบน staging:** ยังไม่ได้ทดสอบ (ผ่านเฉพาะ Google จำลองในชุดทดสอบอัตโนมัติ)
 - **Migration กับฐานข้อมูลจริง:** ยังไม่ได้รัน ต้องขออนุมัติแยกและสำรองฐานก่อนนำไปใช้จริง
 
+### ปรับปรุงรอบความปลอดภัย: สถานะรอการยืนยันอีเมล ลิงก์ใช้ครั้งเดียว พร็อกซีที่เชื่อถือได้ และจำกัดคำขอพร้อมกันก่อน bcrypt
+- **ตาราง `PendingRegistration` (`prisma/schema.prisma`, `prisma/migrations/20261130_email_password_registration/migration.sql`):**
+  - คำขอสมัครด้วยอีเมลที่ยังไม่ยืนยันเก็บแยกใน `PendingRegistration` (เก็บเฉพาะ SHA-256 `tokenHash`, `passwordHash`, `expiresAt` 30 นาที, `consumedAt`) ไม่จองอีเมลใน `UserAccount` และไม่ออกเซสชันก่อนยืนยัน จึง **ไม่ขวางเจ้าของอีเมลที่ยืนยันผ่าน Google**
+  - เมื่อยืนยันอีเมลผ่าน `POST /api/auth/verify-email` และหน้า `/verify-email` (`app/verify-email/page.tsx`, `components/VerifyEmailClient.tsx`) ด้วยลิงก์ใช้ครั้งเดียว ระบบจะ claim แบบ atomic ในธุรกรรมเดียว ตรวจไม่ให้ชนกับบัญชี Google/รหัสผ่านที่มีอยู่แล้ว (409 ห้ามผูกอัตโนมัติ), สร้าง `UserAccount` พร้อม `emailVerifiedAt`, และออก `UserSession`
+  - ในโหมด `production` (`NODE_ENV=production`) `/api/auth/register` ไม่ส่ง `verificationUrl` กลับใน HTTP response
+  - หลังยืนยันอีเมลแล้ว บัญชีรหัสผ่านรับคำเชิญชุดงาน (`POST /api/invitations/accept`) ได้ตามสิทธิ์
+- **Trusted Proxy Rate Limiting และ Concurrency Limit ก่อนตรวจ bcrypt (`lib/rate-limit.ts`, `.env.example`):**
+  - `getClientRateLimitKey` เพิกเฉยต่อหัว `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` ที่ไคลเอนต์ปลอมขึ้นมาเมื่อไม่ได้ตั้งค่า `TRUSTED_PROXY_IPS` หรือ direct peer ไม่ใช่พร็อกซีที่เชื่อถือได้; เมื่ออยู่หลังพร็อกซีที่เชื่อถือได้จะเดิน `X-Forwarded-For` จากขวาไปซ้ายข้าม trusted hops
+  - `withBcryptConcurrencyLimit` จำกัดจำนวนคำขอพร้อมกันก่อนเรียก `bcrypt.hash` และ `bcrypt.compare` (`AUTH_MAX_CONCURRENT_BCRYPT`, default 4) หากเต็มโควตาปฏิเสธทันทีด้วย HTTP `429` (`Retry-After: 1`) โดยไม่เรียก `bcrypt`
+- **ผลทดสอบล่าสุด:** `prisma migrate deploy` บนฐาน SQLite สำเนาผ่าน (`PRAGMA foreign_key_check` คืน `[]`), `npm run check` ผ่าน **129/129** เทสต์ (0 fail), และ `npm run build` ผ่านสมบูรณ์ (เพิ่ม `/verify-email` และ `/api/auth/verify-email`)
+
+

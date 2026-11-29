@@ -1,0 +1,17 @@
+import VerifyEmailClient from "@/components/VerifyEmailClient";
+
+export const dynamic = "force-dynamic";
+
+export default function VerifyEmailPage({
+  searchParams,
+}: {
+  searchParams?: { token?: string };
+}) {
+  const token = typeof searchParams?.token === "string" ? searchParams.token.trim() : "";
+
+  return (
+    <main className="min-h-screen bg-gray-50 p-6">
+      <VerifyEmailClient token={token} />
+    </main>
+  );
+}

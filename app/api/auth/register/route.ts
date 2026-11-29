@@ -1,13 +1,15 @@
+import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createUserSession,
-  getAppOrigin,
-  setAdminSessionCookie,
-  setUserSessionCookie,
-} from "@/lib/auth";
+import { getAppOrigin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientRateLimitKey, recordRateLimitAttempt } from "@/lib/rate-limit";
+import {
+  BcryptConcurrencyLimitError,
+  checkRateLimit,
+  getClientRateLimitKey,
+  recordRateLimitAttempt,
+  withBcryptConcurrencyLimit,
+} from "@/lib/rate-limit";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject } from "@/app/api/schedules/data";
 
@@ -16,6 +18,7 @@ export const dynamic = "force-dynamic";
 const REGISTER_WINDOW_MS = 15 * 60 * 1000;
 const REGISTER_MAX_PER_IP = 10;
 const REGISTER_MAX_PER_EMAIL = 5;
+const VERIFICATION_TTL_MS = 30 * 60 * 1000;
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_BYTES = 72;
 
@@ -30,13 +33,12 @@ function normalizeEmail(raw: unknown): string | null {
   return email;
 }
 
-function isUniqueEmailError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  if ("code" in error && error.code === "P2002") return true;
-  if ("message" in error && typeof error.message === "string" && error.message.includes("UNIQUE constraint failed")) {
-    return true;
-  }
-  return false;
+function hashToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function shouldExposeDevVerificationLink() {
+  return process.env.NODE_ENV !== "production" || process.env.AUTH_DEV_EXPOSE_VERIFICATION_LINK === "true";
 }
 
 export async function POST(req: NextRequest) {
@@ -126,7 +128,7 @@ export async function POST(req: NextRequest) {
   });
 
   try {
-    // Reject if email is already registered via password or Google (never auto-link accounts).
+    // Reject if email is already verified in UserAccount (Google or verified password account; never auto-link).
     const existing = await prisma.userAccount.findUnique({
       where: { email },
       select: { id: true },
@@ -135,27 +137,48 @@ export async function POST(req: NextRequest) {
       return reply({ error: "อีเมลนี้ถูกใช้งานแล้ว กรุณาเข้าสู่ระบบด้วยวิธีเดิมหรือใช้อีเมลอื่น" }, 409);
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await withBcryptConcurrencyLimit(() => bcrypt.hash(password, 10));
 
-    const created = await prisma.userAccount.create({
-      data: {
-        email,
-        passwordHash,
-        googleSubject: null,
-        emailVerifiedAt: null,
-        displayName,
-      },
-      select: { id: true },
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = hashToken(token);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
+
+    // Store in PendingRegistration only; does NOT reserve email in UserAccount or block Google owners.
+    await prisma.$transaction(async tx => {
+      await tx.pendingRegistration.updateMany({
+        where: { email, consumedAt: null },
+        data: { consumedAt: now },
+      });
+      await tx.pendingRegistration.create({
+        data: {
+          email,
+          passwordHash,
+          displayName,
+          tokenHash,
+          expiresAt,
+        },
+      });
     });
 
-    const session = await createUserSession(created.id, req, null, { revokeAdminSession: true });
-    const response = reply({ ok: true, redirectTo: "/workspaces" }, 201);
-    setAdminSessionCookie(response, origin, "", new Date(0));
-    setUserSessionCookie(response, origin, session.token, session.expiresAt);
-    return response;
+    const verificationUrl = `${origin.origin}/verify-email?token=${encodeURIComponent(token)}`;
+    return reply(
+      {
+        ok: true,
+        pendingVerification: true,
+        expiresInMinutes: Math.floor(VERIFICATION_TTL_MS / 60000),
+        message: "บันทึกคำขอสมัครแล้ว กรุณายืนยันอีเมลผ่านลิงก์ใช้ครั้งเดียวก่อนเข้าใช้งาน",
+        ...(shouldExposeDevVerificationLink() ? { verificationUrl } : {}),
+      },
+      202,
+    );
   } catch (error) {
-    if (isUniqueEmailError(error)) {
-      return reply({ error: "อีเมลนี้ถูกใช้งานแล้ว กรุณาเข้าสู่ระบบด้วยวิธีเดิมหรือใช้อีเมลอื่น" }, 409);
+    if (error instanceof BcryptConcurrencyLimitError) {
+      return reply(
+        { error: "ระบบกำลังประมวลผลคำขอจำนวนมาก กรุณาลองใหม่อีกครั้งในอีกสักครู่" },
+        429,
+        { "Retry-After": "1" },
+      );
     }
     return reply({ error: "ไม่สามารถสมัครบัญชีได้ในขณะนี้ กรุณาลองใหม่" }, 500);
   }

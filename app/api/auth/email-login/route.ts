@@ -8,10 +8,12 @@ import {
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
+  BcryptConcurrencyLimitError,
   checkRateLimit,
   getClientRateLimitKey,
   recordRateLimitAttempt,
   resetRateLimit,
+  withBcryptConcurrencyLimit,
 } from "@/lib/rate-limit";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject } from "@/app/api/schedules/data";
@@ -96,11 +98,13 @@ export async function POST(req: NextRequest) {
   try {
     const user = await prisma.userAccount.findUnique({
       where: { email },
-      select: { id: true, passwordHash: true },
+      select: { id: true, passwordHash: true, emailVerifiedAt: true },
     });
 
-    const matches = await bcrypt.compare(password, user?.passwordHash ?? FALLBACK_HASH);
-    if (!user || !user.passwordHash || !matches) {
+    const matches = await withBcryptConcurrencyLimit(() =>
+      bcrypt.compare(password, user?.passwordHash ?? FALLBACK_HASH),
+    );
+    if (!user || !user.passwordHash || !user.emailVerifiedAt || !matches) {
       recordRateLimitAttempt("email-login:ip", clientKey, {
         maxAttempts: LOGIN_MAX_PER_IP,
         windowMs: LOGIN_WINDOW_MS,
@@ -127,7 +131,14 @@ export async function POST(req: NextRequest) {
     setAdminSessionCookie(response, origin, "", new Date(0));
     setUserSessionCookie(response, origin, session.token, session.expiresAt);
     return response;
-  } catch {
+  } catch (error) {
+    if (error instanceof BcryptConcurrencyLimitError) {
+      return reply(
+        { error: "ระบบกำลังประมวลผลคำขอจำนวนมาก กรุณาลองใหม่อีกครั้งในอีกสักครู่" },
+        429,
+        { "Retry-After": "1" },
+      );
+    }
     return reply({ error: "ตรวจสอบการเข้าสู่ระบบไม่ได้ในขณะนี้" }, 500);
   }
 }

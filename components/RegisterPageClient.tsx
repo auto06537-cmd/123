@@ -11,7 +11,7 @@ export default function RegisterPageClient({
   nextPath?: string;
 }) {
   const [pending, setPending] = useState(false);
-  const [status, setStatus] = useState<{ message: string; ok: boolean } | null>(null);
+  const [status, setStatus] = useState<{ message: string; ok: boolean; verificationUrl?: string } | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,8 +43,19 @@ export default function RegisterPageClient({
       const result = await response.json();
       if (response.ok && result.ok === true) {
         form.reset();
-        setStatus({ ok: true, message: "สมัครบัญชีสำเร็จ กำลังพาไปยังหน้าชุดงาน…" });
-        window.location.replace(typeof result.redirectTo === "string" ? result.redirectTo : "/workspaces");
+        if (result.pendingVerification) {
+          setStatus({
+            ok: true,
+            message:
+              typeof result.message === "string"
+                ? result.message
+                : "บันทึกคำขอสมัครแล้ว กรุณายืนยันอีเมลผ่านลิงก์ใช้ครั้งเดียวก่อนเข้าใช้งาน",
+            verificationUrl: typeof result.verificationUrl === "string" ? result.verificationUrl : undefined,
+          });
+        } else {
+          setStatus({ ok: true, message: "สมัครบัญชีสำเร็จ กำลังพาไปยังหน้าชุดงาน…" });
+          window.location.replace(typeof result.redirectTo === "string" ? result.redirectTo : "/workspaces");
+        }
       } else {
         setStatus({
           ok: false,
@@ -161,9 +172,19 @@ export default function RegisterPageClient({
           {pending ? "กำลังสมัครบัญชี…" : "สมัครบัญชีด้วยอีเมล"}
         </button>
         {status && (
-          <p role={status.ok ? "status" : "alert"} className={status.ok ? "text-sm text-green-700" : "text-sm text-red-700"}>
-            {status.message}
-          </p>
+          <div className="space-y-2">
+            <p role={status.ok ? "status" : "alert"} className={status.ok ? "text-sm text-green-700" : "text-sm text-red-700"}>
+              {status.message}
+            </p>
+            {status.verificationUrl && (
+              <p className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
+                โหมดทดสอบภายในเครื่อง:{" "}
+                <a href={status.verificationUrl} className="font-medium underline">
+                  เปิดลิงก์ยืนยันอีเมล
+                </a>
+              </p>
+            )}
+          </div>
         )}
       </form>
 

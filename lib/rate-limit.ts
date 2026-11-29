@@ -9,8 +9,121 @@ type RateLimitConfig = {
   nowMs?: number;
 };
 
+type RateLimitRequest = {
+  ip?: string | null;
+  headers: { get(name: string): string | null };
+};
+
 const buckets = new Map<string, Map<string, RateLimitEntry>>();
 const MAX_KEYS_PER_BUCKET = 2000;
+const ALLOWED_PROXY_HEADERS = new Set(["x-forwarded-for", "x-real-ip", "cf-connecting-ip"]);
+const DEFAULT_MAX_CONCURRENT_BCRYPT = 4;
+
+let activeBcryptJobs = 0;
+
+export class BcryptConcurrencyLimitError extends Error {
+  constructor() {
+    super("Too many concurrent password hashing or verification requests");
+    this.name = "BcryptConcurrencyLimitError";
+  }
+}
+
+function normalizeIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let value = raw.trim().toLowerCase();
+  if (!value || value.length > 64) return null;
+  if (value.startsWith("::ffff:")) value = value.slice(7);
+  // Strip optional brackets around IPv6 literal
+  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+  if (!/^[0-9a-f:.]+$/.test(value)) return null;
+  return value;
+}
+
+function getTrustedProxySet(): Set<string> {
+  const raw = process.env.TRUSTED_PROXY_IPS ?? "";
+  const set = new Set<string>();
+  for (const part of raw.split(",")) {
+    const ip = normalizeIp(part);
+    if (ip) set.add(ip);
+  }
+  return set;
+}
+
+function getTrustedProxyHeader(): string {
+  const configured = (process.env.TRUSTED_PROXY_HEADER ?? "x-forwarded-for").trim().toLowerCase();
+  return ALLOWED_PROXY_HEADERS.has(configured) ? configured : "x-forwarded-for";
+}
+
+// Extracts client IP only from a configured trusted reverse proxy.
+// When TRUSTED_PROXY_IPS is not configured (or direct peer is untrusted), client-supplied proxy headers are ignored.
+export function getClientRateLimitKey(req: RateLimitRequest): string {
+  const directIp = normalizeIp(req.ip);
+  const trustedProxies = getTrustedProxySet();
+
+  if (trustedProxies.size === 0) {
+    return directIp ? `direct:${directIp}` : "direct:unknown";
+  }
+
+  // If the runtime reports a direct peer IP, it MUST be a trusted proxy before inspecting forwarded headers.
+  if (directIp && !trustedProxies.has(directIp)) {
+    return `direct:${directIp}`;
+  }
+
+  const headerName = getTrustedProxyHeader();
+  const headerVal = req.headers.get(headerName);
+  if (!headerVal) {
+    return directIp ? `direct:${directIp}` : "direct:unknown";
+  }
+
+  if (headerName === "x-forwarded-for") {
+    const hops = headerVal
+      .split(",")
+      .map(part => normalizeIp(part))
+      .filter((ip): ip is string => ip !== null);
+    if (hops.length === 0) {
+      return directIp ? `direct:${directIp}` : "direct:unknown";
+    }
+    // Walk right-to-left, skipping trusted proxy hops, so a client cannot spoof the leftmost entry.
+    for (let i = hops.length - 1; i >= 0; i--) {
+      if (!trustedProxies.has(hops[i])) {
+        return `proxy:${hops[i]}`;
+      }
+    }
+    return `proxy:${hops[0]}`;
+  }
+
+  // Single-IP headers (cf-connecting-ip / x-real-ip) require a verified trusted direct peer IP.
+  if (!directIp) {
+    return "direct:unknown";
+  }
+  const forwardedIp = normalizeIp(headerVal);
+  return forwardedIp ? `proxy:${forwardedIp}` : `direct:${directIp}`;
+}
+
+export function getMaxConcurrentBcrypt(): number {
+  const parsed = Number(process.env.AUTH_MAX_CONCURRENT_BCRYPT);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 16) return parsed;
+  return DEFAULT_MAX_CONCURRENT_BCRYPT;
+}
+
+export async function withBcryptConcurrencyLimit<T>(
+  operation: () => Promise<T>,
+  maxConcurrent = getMaxConcurrentBcrypt(),
+): Promise<T> {
+  if (activeBcryptJobs >= maxConcurrent) {
+    throw new BcryptConcurrencyLimitError();
+  }
+  activeBcryptJobs += 1;
+  try {
+    return await operation();
+  } finally {
+    activeBcryptJobs -= 1;
+  }
+}
+
+export function getActiveBcryptJobsForTest(): number {
+  return activeBcryptJobs;
+}
 
 function getBucket(name: string) {
   let bucket = buckets.get(name);
@@ -30,13 +143,6 @@ function pruneBucket(bucket: Map<string, RateLimitEntry>, nowMs: number) {
     const oldest = bucket.keys().next().value;
     if (oldest !== undefined) bucket.delete(oldest);
   }
-}
-
-export function getClientRateLimitKey(req: { headers: { get(name: string): string | null } }): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  const raw = forwarded || realIp || "local";
-  return raw.slice(0, 128);
 }
 
 export function checkRateLimit(bucketName: string, key: string, config: RateLimitConfig) {
