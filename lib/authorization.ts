@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAppOrigin } from "./auth";
 import { prisma as root } from "./prisma";
-import { workspacePrisma, type WorkspaceQueries } from "./workspace-prisma";
+import { LEGACY_WORKSPACE_ID, workspacePrisma, type WorkspaceQueries } from "./workspace-prisma";
 import { getAuthenticatedSession } from "./workspace-session";
 
 export type WorkspaceMemberRole = "OWNER" | "EDITOR" | "VIEWER";
@@ -12,11 +12,12 @@ export type WorkspacePermission =
   | "workspace:read"
   | "teacher:read_own";
 
+// Admin/member workspace permissions are kept separate from teacher self-service (`teacher:read_own`).
 const ROLE_PERMISSIONS: Record<WorkspaceRole, ReadonlySet<WorkspacePermission>> = {
-  LEGACY_ADMIN: new Set(["workspace:manage", "workspace:write", "workspace:read", "teacher:read_own"]),
-  OWNER: new Set(["workspace:manage", "workspace:write", "workspace:read", "teacher:read_own"]),
-  EDITOR: new Set(["workspace:write", "workspace:read", "teacher:read_own"]),
-  VIEWER: new Set(["workspace:read", "teacher:read_own"]),
+  LEGACY_ADMIN: new Set(["workspace:manage", "workspace:write", "workspace:read"]),
+  OWNER: new Set(["workspace:manage", "workspace:write", "workspace:read"]),
+  EDITOR: new Set(["workspace:write", "workspace:read"]),
+  VIEWER: new Set(["workspace:read"]),
   TEACHER: new Set(["teacher:read_own"]),
 };
 
@@ -65,7 +66,8 @@ export async function authorizeWorkspaceAccess(
       return deny("กรุณาเข้าสู่ระบบ", 401);
     }
 
-    if (req.method !== "GET" && req.method !== "HEAD") {
+    const method = req.method ?? "GET";
+    if (method !== "GET" && method !== "HEAD") {
       const origin = getAppOrigin();
       if (!origin) return deny("ระบบยังตั้งค่าไม่พร้อม", 503);
       if (req.headers.get("origin") !== origin.origin) {
@@ -79,7 +81,10 @@ export async function authorizeWorkspaceAccess(
         return deny("ไม่มีสิทธิ์เข้าถึงชุดงานนี้", 403);
       }
       const activeId = session.active.id;
-      if (expectedHeader !== null && expectedHeader !== String(activeId)) {
+      const mismatch = session.kind === "user"
+        ? expectedHeader !== String(activeId)
+        : expectedHeader !== String(activeId) && (expectedHeader !== null || activeId !== LEGACY_WORKSPACE_ID);
+      if (mismatch) {
         return deny("ชุดงานเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่", 409, { "x-timetable-workspace-mismatch": "1" });
       }
     } else {
@@ -93,16 +98,59 @@ export async function authorizeWorkspaceAccess(
 
     const targetWorkspaceId = options.workspaceId ?? session.active!.id;
 
-    if (session.kind === "admin") {
-      const workspace = await root.workspace.findUnique({
-        where: { id: targetWorkspaceId },
-        select: { id: true, legacyKey: true, adminOwnerId: true, archivedAt: true },
-      });
-      if (!workspace || (workspace.legacyKey !== "legacy" && workspace.adminOwnerId !== session.adminId)) {
+    // `teacher:read_own` always resolves exclusively from TeacherAccount in the same workspace.
+    if (permission === "teacher:read_own") {
+      if (session.kind !== "user") {
+        return deny("ไม่มีสิทธิ์เข้าถึงตารางสอนเฉพาะครู", 403);
+      }
+      const [workspace, teacherAccount] = await Promise.all([
+        root.workspace.findUnique({
+          where: { id: targetWorkspaceId },
+          select: { id: true, archivedAt: true },
+        }),
+        root.teacherAccount.findUnique({
+          where: { workspaceId_userId: { workspaceId: targetWorkspaceId, userId: session.userId } },
+          select: { teacherId: true },
+        }),
+      ]);
+      if (!workspace) {
         return deny("ไม่มีสิทธิ์เข้าถึงชุดงานนี้", 403);
       }
       if (workspace.archivedAt && !options.allowArchived) {
         return deny("ชุดงานนี้ถูกเก็บเข้าคลังแล้ว", 409);
+      }
+      if (!teacherAccount) {
+        return deny("ไม่พบบัญชีครูที่ผูกไว้ในชุดงานนี้", 403);
+      }
+      if (options.teacherId !== undefined && options.teacherId !== null && options.teacherId !== teacherAccount.teacherId) {
+        return deny("ดูได้เฉพาะตารางสอนของตนเองเท่านั้น", 403);
+      }
+      return {
+        ok: true,
+        workspaceId: targetWorkspaceId,
+        role: "TEACHER",
+        actorKind: "user",
+        actorId: session.userId,
+        teacherId: teacherAccount.teacherId,
+        prisma: workspacePrisma(targetWorkspaceId) as ReturnType<typeof workspacePrisma> & WorkspaceQueries,
+      };
+    }
+
+    if (session.kind === "admin") {
+      if (options.workspaceId !== undefined) {
+        const workspace = await root.workspace.findUnique({
+          where: { id: targetWorkspaceId },
+          select: { id: true, legacyKey: true, adminOwnerId: true, archivedAt: true },
+        });
+        if (!workspace || (workspace.legacyKey !== "legacy" && workspace.adminOwnerId !== session.adminId)) {
+          return deny("ไม่มีสิทธิ์เข้าถึงชุดงานนี้", 403);
+        }
+        if (workspace.archivedAt && !options.allowArchived) {
+          return deny("ชุดงานนี้ถูกเก็บเข้าคลังแล้ว", 409);
+        }
+      }
+      if (!hasWorkspacePermission("LEGACY_ADMIN", permission)) {
+        return deny("ไม่มีสิทธิ์ดำเนินการในบทบาทนี้", 403);
       }
       return {
         ok: true,
@@ -115,7 +163,7 @@ export async function authorizeWorkspaceAccess(
       };
     }
 
-    const [workspace, member, teacherAccount] = await Promise.all([
+    const [workspace, member] = await Promise.all([
       root.workspace.findUnique({
         where: { id: targetWorkspaceId },
         select: { id: true, archivedAt: true },
@@ -123,10 +171,6 @@ export async function authorizeWorkspaceAccess(
       root.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: targetWorkspaceId, userId: session.userId } },
         select: { role: true },
-      }),
-      root.teacherAccount.findUnique({
-        where: { workspaceId_userId: { workspaceId: targetWorkspaceId, userId: session.userId } },
-        select: { teacherId: true },
       }),
     ]);
 
@@ -137,28 +181,13 @@ export async function authorizeWorkspaceAccess(
       return deny("ชุดงานนี้ถูกเก็บเข้าคลังแล้ว", 409);
     }
 
-    const role: WorkspaceRole | null =
+    const role: WorkspaceMemberRole | null =
       member?.role === "OWNER" || member?.role === "EDITOR" || member?.role === "VIEWER"
         ? member.role
-        : teacherAccount
-          ? "TEACHER"
-          : null;
+        : null;
 
-    if (!role) {
-      return deny("ไม่มีสิทธิ์เข้าถึงชุดงานนี้", 403);
-    }
-
-    if (!hasWorkspacePermission(role, permission)) {
-      return deny("ไม่มีสิทธิ์ดำเนินการในบทบาทนี้", 403);
-    }
-
-    if (role === "TEACHER" && permission === "teacher:read_own") {
-      if (!teacherAccount) {
-        return deny("ไม่พบบัญชีครูที่ผูกไว้ในชุดงานนี้", 403);
-      }
-      if (options.teacherId !== undefined && options.teacherId !== null && options.teacherId !== teacherAccount.teacherId) {
-        return deny("ดูได้เฉพาะตารางสอนของตนเองเท่านั้น", 403);
-      }
+    if (!role || !hasWorkspacePermission(role, permission)) {
+      return deny(role ? "ไม่มีสิทธิ์ดำเนินการในบทบาทนี้" : "ไม่มีสิทธิ์เข้าถึงชุดงานนี้", 403);
     }
 
     return {
@@ -167,10 +196,20 @@ export async function authorizeWorkspaceAccess(
       role,
       actorKind: "user",
       actorId: session.userId,
-      teacherId: teacherAccount?.teacherId ?? null,
+      teacherId: null,
       prisma: workspacePrisma(targetWorkspaceId) as ReturnType<typeof workspacePrisma> & WorkspaceQueries,
     };
   } catch {
     return deny("ไม่สามารถตรวจสอบสิทธิ์ได้ในขณะนี้", 503);
   }
+}
+
+export async function resolveBusinessWorkspace(req: NextRequest) {
+  const method = req.method ?? "GET";
+  const permission: WorkspacePermission = method === "GET" || method === "HEAD" ? "workspace:read" : "workspace:write";
+  const result = await authorizeWorkspaceAccess(req, permission);
+  if (!result.ok) {
+    return { error: result.error } as const;
+  }
+  return { workspaceId: result.workspaceId, prisma: result.prisma } as const;
 }

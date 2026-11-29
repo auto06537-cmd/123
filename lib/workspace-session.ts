@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
 import { requestTokenHash, requestUserTokenHash } from "./auth";
 import { prisma as root } from "./prisma";
-import { LEGACY_WORKSPACE_ID, workspacePrisma } from "./workspace-prisma";
+import { LEGACY_WORKSPACE_ID } from "./workspace-prisma";
 
 export type SessionCookies = Parameters<typeof requestTokenHash>[0];
 
@@ -87,25 +86,4 @@ export async function getAuthenticatedSession(req: SessionCookies): Promise<Admi
   };
 }
 
-export async function resolveBusinessWorkspace(req: NextRequest) {
-  try {
-    const session = await getAuthenticatedSession(req);
-    if (!session) return { error: NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 }) } as const;
-    if (session.kind === "user" && (!session.active || !session.role || session.role === "TEACHER")) {
-      return { error: NextResponse.json({ error: "ไม่มีสิทธิ์เข้าถึงชุดงานนี้" }, { status: 403, headers: { "Cache-Control": "no-store" } }) } as const;
-    }
-    const workspaceId = session.active!.id;
-    const expected = req.headers.get("x-timetable-workspace");
-    const mismatch = session.kind === "user"
-      ? expected !== String(workspaceId)
-      : expected !== String(workspaceId) && (expected !== null || workspaceId !== LEGACY_WORKSPACE_ID);
-    if (mismatch) {
-      return { error: NextResponse.json({ error: "ชุดงานเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่" }, {
-        status: 409, headers: { "x-timetable-workspace-mismatch": "1", "Cache-Control": "no-store" },
-      }) } as const;
-    }
-    return { workspaceId, prisma: workspacePrisma(workspaceId) } as const;
-  } catch {
-    return { error: NextResponse.json({ error: "ไม่สามารถตรวจสอบชุดงานได้" }, { status: 503 }) } as const;
-  }
-}
+export { resolveBusinessWorkspace } from "./authorization";
