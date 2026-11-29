@@ -44,6 +44,7 @@ const SAFE_ERROR_MESSAGES = new Set([
   "ครูว่างไม่พอหรือถึงเพดานสอนรายวัน",
   "ไม่มีคาบสอนให้จัด",
   "จำนวนคาบวิชาร่วมของกลุ่มที่จับคู่ไม่ตรงกัน",
+  "รายวิชานี้ไม่เปิดให้ชั้นปีของกลุ่มเรียน",
 ]);
 
 const INTERNAL_ERROR_PATTERN = /(?:\bprisma\b|\bsqlite\b|\bsql(?:\s+error)?\b|SQLITE_[A-Z0-9_]*|\bP\d{4}\b|\b(?:TypeError|ReferenceError|SyntaxError|RangeError|Error):|\bstack\s+trace\b|\bnode_modules\b|\bnode:internal\b|\binternal\/|(?:^|\s)at\s+[\w.$<>]+\s*\(|[A-Za-z]:[\\/]|(?:^|[\s(])\/(?:[^\s)]+\/)+)/i;

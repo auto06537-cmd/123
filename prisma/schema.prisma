@@ -21,6 +21,7 @@ model Subject {
   lockedSlots    LockedSlot[]
   teacherSubjects TeacherSubject[]
   groupRequirements ClassGroupSubject[]
+  eligibleYears SubjectYear[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, code])
@@ -235,6 +236,7 @@ model Workspace {
   scheduleGroups ScheduleGroup[]
   lockedSlots LockedSlot[]
   classGroupSubjects ClassGroupSubject[]
+  subjectYears SubjectYear[]
 }
 
 model WorkspaceMember {
@@ -281,5 +283,15 @@ model ClassGroupSubject {
   @@id([classGroupId, subjectId])
   @@index([subjectId])
 
+  @@index([workspaceId])
+}
+model SubjectYear {
+  workspaceId Int @default(1)
+  subjectId   Int
+  year        Int
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  subject     Subject @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@id([subjectId, year])
   @@index([workspaceId])
 }

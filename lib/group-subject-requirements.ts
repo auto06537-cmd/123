@@ -1,12 +1,18 @@
-type Subject = { id: number; periodsPerWeek: number };
-type Group = { id: number; subjectRequirements?: { subjectId: number; periodsPerWeek: number }[] };
+type Subject = { id: number; periodsPerWeek: number; eligibleYears?: { year: number }[] };
+type Group = { id: number; year?: number; subjectRequirements?: { subjectId: number; periodsPerWeek: number }[] };
+
+export function isSubjectEligible(subject: { eligibleYears?: { year: number }[] }, year?: number) {
+  return !subject.eligibleYears?.length || subject.eligibleYears.some(rule => rule.year === year);
+}
+
+export const subjectYearMismatch = "รายวิชานี้ไม่เปิดให้ชั้นปีของกลุ่มเรียน";
 
 export function requiredPeriodsByGroup(groups: Group[], subjects: Subject[]) {
   return new Map(groups.map(group => {
     const configured = group.subjectRequirements ?? [];
     const rows = configured.length
       ? configured.map(({ subjectId, periodsPerWeek }) => [subjectId, periodsPerWeek] as const)
-      : subjects.map(({ id, periodsPerWeek }) => [id, periodsPerWeek] as const);
+      : subjects.filter(subject => isSubjectEligible(subject, group.year)).map(({ id, periodsPerWeek }) => [id, periodsPerWeek] as const);
     return [group.id, new Map(rows)];
   }));
 }

@@ -2,7 +2,7 @@ import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/workspace-prisma";
 import { positiveInt } from "../../schedules/data";
-import { subjectInput } from "../input";
+import { subjectInput, subjectYearsInput } from "../input";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await denyUnlessAdmin(req);
@@ -11,6 +11,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   const id = positiveInt(params.id);
   if (!id) return NextResponse.json({ error: "รหัสวิชาไม่ถูกต้อง" }, { status: 400 });
   const body = await req.json().catch(() => null);
+  const years = subjectYearsInput(body);
+  if (years === null) return NextResponse.json({ error: "ชั้นปีไม่ถูกต้อง" }, { status: 400 });
 
   return prisma.$transaction(async (tx) => {
     const current = await tx.subject.findUnique({ where: { id } });
@@ -18,7 +20,18 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 
     const data = subjectInput(body, current);
     if (!data) return NextResponse.json({ error: "ข้อมูลวิชาหรือรูปแบบจับคู่ไม่ถูกต้อง" }, { status: 400 });
-    return NextResponse.json(await tx.subject.update({ where: { id }, data }));
+    if (years?.length && await tx.classGroupSubject.findFirst({
+      where: { subjectId: id, classGroup: { year: { notIn: years } } },
+      select: { classGroupId: true },
+    })) {
+      return NextResponse.json({ error: "มีบางกลุ่มกำหนดให้ต้องเรียนวิชานี้ กรุณาแก้รายการวิชาของกลุ่มก่อนจำกัดชั้นปี" }, { status: 409 });
+    }
+    const updated = await tx.subject.update({ where: { id }, data });
+    if (years !== undefined) {
+      await tx.subjectYear.deleteMany({ where: { subjectId: id } });
+      if (years.length) await tx.subjectYear.createMany({ data: years.map(year => ({ subjectId: id, year })) });
+    }
+    return NextResponse.json(updated);
   });
 }
 

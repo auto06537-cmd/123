@@ -3,13 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/workspace-prisma";
 import { positiveInt, scheduleInclude } from "../schedules/data";
 
-import { pairedRequirementMismatch, requiredPeriodsByGroup } from "@/lib/group-subject-requirements";
+import { isSubjectEligible, subjectYearMismatch, pairedRequirementMismatch, requiredPeriodsByGroup } from "@/lib/group-subject-requirements";
 
 interface Issue {
   type: "error" | "warning";
   message: string;
   detail?: string;
-  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH";
+  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH" | "SUBJECT_YEAR_MISMATCH";
   groupId?: number;
   subjectId?: number;
   scheduledPeriods?: number;
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
   const groupNames = (schedule: Schedule) =>
     [...new Set([schedule.classGroup.name, ...schedule.groups.map(group => group.classGroup.name)])].join(", ");
 
-  const subjects = await prisma.subject.findMany();
+  const subjects = await prisma.subject.findMany({ include: { eligibleYears: true } });
   const allGroups = await prisma.classGroup.findMany({
     orderBy: [{ year: "asc" }, { name: "asc" }, { id: "asc" }],
     include: { subjectRequirements: true },
@@ -158,6 +158,13 @@ export async function GET(req: NextRequest) {
     for (const subject of subjects) {
       const count = subjectSlots.get(group.id)?.get(subject.id)?.size ?? 0;
       const required = requirements.get(group.id)?.get(subject.id) ?? 0;
+      if ((required > 0 || count > 0) && !isSubjectEligible(subject, group.year)) {
+        issues.push({
+          type: "error", code: "SUBJECT_YEAR_MISMATCH", groupId: group.id, subjectId: subject.id,
+          message: `${subject.name}: ${subjectYearMismatch}`,
+          detail: `กลุ่ม ${group.name} (ปวช.${group.year})`,
+        });
+      }
       const missing = required - count;
       if (missing <= 0) continue;
       issues.push({

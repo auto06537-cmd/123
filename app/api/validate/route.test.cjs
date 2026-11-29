@@ -31,7 +31,7 @@ function lesson(group, periodId, linked = [], teacherId = 1) {
   };
 }
 
-function fixture(schedules, classGroups = groups) {
+function fixture(schedules, classGroups = groups, subjects = [subject]) {
   let scheduleReads = 0;
   const bindings = {
     URL, ...helpers, ...requirements,
@@ -44,7 +44,7 @@ function fixture(schedules, classGroups = groups) {
         assert.equal(include.teacher, true);
         return schedules;
       } },
-      subject: { findMany: async () => [subject] },
+      subject: { findMany: async () => subjects },
       classGroup: { findMany: async () => classGroups },
       period: { findMany: async () => [] },
       lockedSlot: { findMany: async () => [] },
@@ -134,4 +134,14 @@ test("uses the configured weekly requirement and reports paired mismatches", asy
   assert.equal(result.issues.find(item => item.code === "MISSING_PERIODS").missingPeriods, 2);
   assert.equal(result.issues.find(item => item.code === "PAIRED_REQUIREMENT_MISMATCH").type, "error");
   assert.equal(result.valid, false);
+});
+
+test("does not require year-restricted subjects for legacy groups, but flags old out-of-year slots", async () => {
+  const restricted = { ...subject, eligibleYears: [{ year: 2 }] };
+  const empty = await fixture([], groups, [restricted]).get("?classGroupId=1");
+  assert.equal(empty.complete, true);
+  const old = await fixture([lesson(groups[0], 1, [groups[1]])], groups, [restricted]).get("?classGroupId=1");
+  assert.equal(old.valid, false);
+  assert.equal(old.issues[0].code, "SUBJECT_YEAR_MISMATCH");
+  assert.equal(old.missingPeriods, 0);
 });

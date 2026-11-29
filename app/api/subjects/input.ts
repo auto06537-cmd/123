@@ -14,3 +14,12 @@ export function subjectInput(body: unknown, current?: { isCommon: boolean; paire
     pairedMode: isCommon ? (pairedMode === undefined ? current?.pairedMode ?? null : pairedMode) : null,
   };
 }
+
+export function subjectYearsInput(body: unknown): number[] | undefined | null {
+  if (!isObject(body) || body.eligibleYears === undefined) return undefined;
+  const years = body.eligibleYears;
+  if (!Array.isArray(years) || years.length > 3 || years.some(year => typeof year !== "number" || !Number.isInteger(year) || year < 1 || year > 3)) {
+    return null;
+  }
+  return [...new Set<number>(years)].sort();
+}
