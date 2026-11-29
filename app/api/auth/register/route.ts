@@ -1,7 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAppOrigin } from "@/lib/auth";
-import { sendRegistrationVerificationEmail } from "@/lib/mail";
+import {
+  isEmailRegistrationAvailable,
+  isLoopbackOrigin,
+  MailDeliveryError,
+  MailProviderNotConfiguredError,
+  sendRegistrationVerificationEmail,
+} from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getClientRateLimitKey, recordRateLimitAttempt } from "@/lib/rate-limit";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
@@ -31,8 +37,7 @@ function hashToken(token: string) {
 
 // Restrict test verification link exposure strictly to loopback/localhost origins.
 function shouldExposeLocalhostVerificationLink(origin: URL): boolean {
-  const isLocalhost = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
-  if (!isLocalhost) return false;
+  if (!isLoopbackOrigin(origin)) return false;
   return process.env.NODE_ENV !== "production" || process.env.AUTH_LOCAL_VERIFY_PREVIEW === "true";
 }
 
@@ -41,6 +46,13 @@ export async function POST(req: NextRequest) {
   if (!origin) return reply({ error: "ระบบสมัครสมาชิกยังตั้งค่าไม่พร้อม" }, 503);
   if (req.headers.get("origin") !== origin.origin) {
     return reply({ error: "ไม่อนุญาตให้ส่งคำขอจากต้นทางนี้" }, 403);
+  }
+
+  if (!isEmailRegistrationAvailable(origin)) {
+    return reply(
+      { error: "การสมัครด้วยอีเมลยังไม่พร้อมใช้งานในขณะนี้ (ยังไม่ได้ตั้งค่าผู้ให้บริการส่งอีเมล)" },
+      503,
+    );
   }
 
   const clientKey = getClientRateLimitKey(req);
@@ -117,28 +129,44 @@ export async function POST(req: NextRequest) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
 
-    // Store in PendingRegistration only; does NOT reserve email in UserAccount or block Google owners.
-    await prisma.$transaction(async tx => {
-      await tx.pendingRegistration.updateMany({
-        where: { email, consumedAt: null },
-        data: { consumedAt: now },
-      });
-      await tx.pendingRegistration.create({
-        data: {
-          email,
-          tokenHash,
-          expiresAt,
-        },
-      });
+    // Keep prior unexpired links for this email valid when resending; all remaining links are
+    // invalidated once any link is successfully verified.
+    const pending = await prisma.pendingRegistration.create({
+      data: {
+        email,
+        tokenHash,
+        expiresAt,
+      },
+      select: { id: true },
     });
 
     const verificationUrl = `${origin.origin}/verify-email?token=${encodeURIComponent(token)}`;
     const expiresInMinutes = Math.floor(VERIFICATION_TTL_MS / 60000);
-    await sendRegistrationVerificationEmail({
-      to: email,
-      verificationUrl,
-      expiresInMinutes,
-    });
+
+    try {
+      await sendRegistrationVerificationEmail({
+        to: email,
+        verificationUrl,
+        expiresInMinutes,
+        origin,
+      });
+    } catch (deliveryError) {
+      // Remove the undelivered token so no unused link lingers after a failed send.
+      await prisma.pendingRegistration.deleteMany({ where: { id: pending.id } }).catch(() => {});
+      if (deliveryError instanceof MailProviderNotConfiguredError) {
+        return reply(
+          { error: "การสมัครด้วยอีเมลยังไม่พร้อมใช้งานในขณะนี้ (ยังไม่ได้ตั้งค่าผู้ให้บริการส่งอีเมล)" },
+          503,
+        );
+      }
+      if (deliveryError instanceof MailDeliveryError) {
+        return reply(
+          { error: "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" },
+          503,
+        );
+      }
+      throw deliveryError;
+    }
 
     return reply(
       {

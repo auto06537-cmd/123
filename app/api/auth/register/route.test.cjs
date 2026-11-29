@@ -557,3 +557,106 @@ test("rate limiter trusts proxy IP only when direct proxy origin is verified, an
   assert.equal((await firstVerify).status, 200);
   assert.equal(h.rateLimit.getActiveBcryptJobsForTest(), 0);
 });
+
+test("online mode reports email registration unavailable without mail provider, cleans up on send failure, keeps prior unexpired link on resend, and invalidates remaining links on verify", async t => {
+  // 1. Online production origin without configured mail provider -> 503 unavailable (mock mailbox disabled).
+  {
+    const h = await setupHarness(t, { appOrigin: "https://timetable.example", nodeEnv: "production" });
+    assert.equal(h.mail.isEmailRegistrationAvailable(new URL("https://timetable.example")), false);
+    const unavailable = await h.registerRoute.POST(makeReq({
+      body: { email: "online@school.test" },
+    }));
+    assert.equal(unavailable.status, 503);
+    assert.match(unavailable.body.error, /ยังไม่พร้อมใช้งาน/);
+    assert.equal(await h.root.pendingRegistration.count(), 0);
+    assert.equal(h.mail.getMockMailbox().length, 0);
+  }
+
+  // 2. Online provider accepts delivery -> 202 (without leaking verificationUrl); provider failure -> 503 & cleans up token.
+  {
+    const h = await setupHarness(t, { appOrigin: "https://timetable.example", nodeEnv: "production" });
+    const delivered = [];
+    let shouldFail = true;
+    h.mail.setMailTransport(async msg => {
+      if (shouldFail) throw new Error("SMTP 550 temporary failure");
+      delivered.push(msg);
+    });
+    assert.equal(h.mail.isEmailRegistrationAvailable(new URL("https://timetable.example")), true);
+
+    // Send failure -> 503 and no pending token left behind.
+    const failedRes = await h.registerRoute.POST(makeReq({
+      peerIp: "10.0.0.61",
+      body: { email: "fail-then-ok@school.test" },
+    }));
+    assert.equal(failedRes.status, 503);
+    assert.equal(failedRes.body.ok, undefined);
+    assert.equal(await h.root.pendingRegistration.count({ where: { email: "fail-then-ok@school.test" } }), 0);
+
+    // Send success -> 202, delivered to provider, no verificationUrl exposed in response.
+    shouldFail = false;
+    const okRes = await h.registerRoute.POST(makeReq({
+      peerIp: "10.0.0.62",
+      body: { email: "fail-then-ok@school.test" },
+    }));
+    assert.equal(okRes.status, 202);
+    assert.equal(okRes.body.verificationUrl, undefined);
+    assert.equal(delivered.length, 1);
+
+    // Resend creates a second link while keeping the first unexpired link usable!
+    const resendRes = await h.registerRoute.POST(makeReq({
+      peerIp: "10.0.0.63",
+      body: { email: "fail-then-ok@school.test" },
+    }));
+    assert.equal(resendRes.status, 202);
+    assert.equal(delivered.length, 2);
+
+    const firstToken = new URL(delivered[0].verificationUrl).searchParams.get("token");
+    const secondToken = new URL(delivered[1].verificationUrl).searchParams.get("token");
+    assert.notEqual(firstToken, secondToken);
+
+    // Verifying with the FIRST (older, still unexpired) link succeeds (200)...
+    const verifyFirst = await h.verifyEmailRoute.POST(makeReq({
+      peerIp: "10.0.0.64",
+      body: { token: firstToken, password: "OwnerPassword1!", confirmPassword: "OwnerPassword1!" },
+    }));
+    assert.equal(verifyFirst.status, 200);
+
+    // ...and automatically invalidates the remaining second link (409)!
+    const verifySecond = await h.verifyEmailRoute.POST(makeReq({
+      peerIp: "10.0.0.65",
+      body: { token: secondToken, password: "OwnerPassword1!", confirmPassword: "OwnerPassword1!" },
+    }));
+    assert.equal(verifySecond.status, 409);
+  }
+
+  // 3. Concurrent verification using TWO DIFFERENT valid links for the same email succeeds only once.
+  {
+    const h = await setupHarness(t, { appOrigin: "https://timetable.example", nodeEnv: "production" });
+    const delivered = [];
+    h.mail.setMailTransport(async msg => { delivered.push(msg); });
+
+    assert.equal((await h.registerRoute.POST(makeReq({ peerIp: "10.0.0.71", body: { email: "dual-link@school.test" } }))).status, 202);
+    assert.equal((await h.registerRoute.POST(makeReq({ peerIp: "10.0.0.72", body: { email: "dual-link@school.test" } }))).status, 202);
+    assert.equal(delivered.length, 2);
+
+    const tokenA = new URL(delivered[0].verificationUrl).searchParams.get("token");
+    const tokenB = new URL(delivered[1].verificationUrl).searchParams.get("token");
+
+    const [resA, resB] = await Promise.all([
+      h.verifyEmailRoute.POST(makeReq({
+        peerIp: "10.0.0.73",
+        body: { token: tokenA, password: "OwnerPassword1!", confirmPassword: "OwnerPassword1!" },
+      })),
+      h.verifyEmailRoute.POST(makeReq({
+        peerIp: "10.0.0.74",
+        body: { token: tokenB, password: "OwnerPassword2!", confirmPassword: "OwnerPassword2!" },
+      })),
+    ]);
+    assert.deepEqual([resA.status, resB.status].sort((a, b) => a - b), [200, 409]);
+    assert.equal(await h.root.userAccount.count({ where: { email: "dual-link@school.test" } }), 1);
+    const unconsumed = await h.root.pendingRegistration.count({
+      where: { email: "dual-link@school.test", consumedAt: null },
+    });
+    assert.equal(unconsumed, 0);
+  }
+});

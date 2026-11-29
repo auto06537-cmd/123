@@ -1,4 +1,8 @@
 import RegisterPageClient from "@/components/RegisterPageClient";
+import { getAppOrigin } from "@/lib/auth";
+import { isEmailRegistrationAvailable } from "@/lib/mail";
+
+export const dynamic = "force-dynamic";
 
 export default function RegisterPage({
   searchParams,
@@ -8,7 +12,14 @@ export default function RegisterPage({
   const googleEnabled = Boolean(
     process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim(),
   );
+  const emailEnabled = isEmailRegistrationAvailable(getAppOrigin());
   const nextPath = typeof searchParams?.next === "string" ? searchParams.next : undefined;
 
-  return <RegisterPageClient googleEnabled={googleEnabled} nextPath={nextPath} />;
+  return (
+    <RegisterPageClient
+      googleEnabled={googleEnabled}
+      emailEnabled={emailEnabled}
+      nextPath={nextPath}
+    />
+  );
 }

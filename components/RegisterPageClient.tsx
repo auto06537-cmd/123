@@ -5,9 +5,11 @@ import { useState, type FormEvent } from "react";
 
 export default function RegisterPageClient({
   googleEnabled = false,
+  emailEnabled = false,
   nextPath,
 }: {
   googleEnabled?: boolean;
+  emailEnabled?: boolean;
   nextPath?: string;
 }) {
   const [pending, setPending] = useState(false);
@@ -92,47 +94,56 @@ export default function RegisterPageClient({
         <span className="h-px flex-1 bg-gray-200" />
       </div>
 
-      <form method="post" onSubmit={submit} className="space-y-4" aria-busy={pending}>
-        <div>
-          <label htmlFor="email" className="block text-sm font-medium text-gray-700">อีเมล</label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            required
-            maxLength={255}
-            disabled={pending}
-            placeholder="name@school.ac.th"
-            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
-          />
-          <p className="mt-1 text-xs text-gray-500">
-            ระบบจะส่งลิงก์ยืนยันแบบใช้ครั้งเดียวไปยังอีเมลนี้ เพื่อให้เจ้าของอีเมลตั้งรหัสผ่านเอง
+      {!emailEnabled ? (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+          <p className="font-medium">การสมัครด้วยอีเมลยังไม่พร้อมใช้งานในระบบนี้</p>
+          <p className="mt-1 text-amber-800">
+            ระบบออนไลน์ยังไม่ได้ตั้งค่าผู้ให้บริการส่งอีเมล (MAIL_WEBHOOK_URL และ MAIL_FROM) จึงยังไม่สามารถส่งลิงก์ยืนยันอีเมลได้
           </p>
         </div>
-        <button
-          type="submit"
-          disabled={pending}
-          className="w-full rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-        >
-          {pending ? "กำลังส่งลิงก์ยืนยัน…" : "ส่งลิงก์ยืนยันอีเมล"}
-        </button>
-        {status && (
-          <div className="space-y-2">
-            <p role={status.ok ? "status" : "alert"} className={status.ok ? "text-sm text-green-700" : "text-sm text-red-700"}>
-              {status.message}
+      ) : (
+        <form method="post" onSubmit={submit} className="space-y-4" aria-busy={pending}>
+          <div>
+            <label htmlFor="email" className="block text-sm font-medium text-gray-700">อีเมล</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={255}
+              disabled={pending}
+              placeholder="name@school.ac.th"
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              ระบบจะส่งลิงก์ยืนยันแบบใช้ครั้งเดียวไปยังอีเมลนี้ เพื่อให้เจ้าของอีเมลตั้งรหัสผ่านเอง
             </p>
-            {status.verificationUrl && (
-              <p className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
-                ลิงก์ทดสอบสำหรับ localhost เท่านั้น:{" "}
-                <a href={status.verificationUrl} className="font-medium underline">
-                  เปิดลิงก์ยืนยันและตั้งรหัสผ่าน
-                </a>
-              </p>
-            )}
           </div>
-        )}
-      </form>
+          <button
+            type="submit"
+            disabled={pending}
+            className="w-full rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {pending ? "กำลังส่งลิงก์ยืนยัน…" : "ส่งลิงก์ยืนยันอีเมล"}
+          </button>
+          {status && (
+            <div className="space-y-2">
+              <p role={status.ok ? "status" : "alert"} className={status.ok ? "text-sm text-green-700" : "text-sm text-red-700"}>
+                {status.message}
+              </p>
+              {status.verificationUrl && (
+                <p className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
+                  ลิงก์ทดสอบสำหรับ localhost เท่านั้น:{" "}
+                  <a href={status.verificationUrl} className="font-medium underline">
+                    เปิดลิงก์ยืนยันและตั้งรหัสผ่าน
+                  </a>
+                </p>
+              )}
+            </div>
+          )}
+        </form>
+      )}
 
       <p className="mt-6 border-t border-gray-100 pt-4 text-center text-sm text-gray-600">
         มีบัญชีอยู่แล้ว?{" "}

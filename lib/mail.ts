@@ -8,6 +8,20 @@ export type VerificationEmailMessage = {
 
 export type MailTransport = (message: VerificationEmailMessage) => Promise<void>;
 
+export class MailProviderNotConfiguredError extends Error {
+  constructor() {
+    super("Email delivery provider is not configured for this environment");
+    this.name = "MailProviderNotConfiguredError";
+  }
+}
+
+export class MailDeliveryError extends Error {
+  constructor(message = "Email provider rejected the delivery request") {
+    super(message);
+    this.name = "MailDeliveryError";
+  }
+}
+
 const MAX_MOCK_MESSAGES = 100;
 const mockMailbox: VerificationEmailMessage[] = [];
 let customTransport: MailTransport | null = null;
@@ -24,10 +38,45 @@ export function clearMockMailbox() {
   mockMailbox.length = 0;
 }
 
+export function isLoopbackOrigin(origin: URL | null): boolean {
+  if (!origin) return false;
+  return ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+}
+
+// Restricts the in-memory mock mailbox strictly to test/localhost QA environments.
+export function isMockMailboxAllowed(origin: URL | null): boolean {
+  if (process.env.NODE_ENV === "test") return true;
+  if (!isLoopbackOrigin(origin)) return false;
+  return process.env.NODE_ENV !== "production" || process.env.AUTH_LOCAL_VERIFY_PREVIEW === "true";
+}
+
+function getConfiguredWebhookProvider(): { url: URL; from: string; apiKey: string | null } | null {
+  const rawUrl = process.env.MAIL_WEBHOOK_URL?.trim();
+  const from = process.env.MAIL_FROM?.trim();
+  if (!rawUrl || !from) return null;
+  try {
+    const url = new URL(rawUrl);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+    return { url, from, apiKey: process.env.MAIL_API_KEY?.trim() || null };
+  } catch {
+    return null;
+  }
+}
+
+export function hasRealMailProvider(): boolean {
+  return customTransport !== null || getConfiguredWebhookProvider() !== null;
+}
+
+export function isEmailRegistrationAvailable(origin: URL | null): boolean {
+  return hasRealMailProvider() || isMockMailboxAllowed(origin);
+}
+
 export async function sendRegistrationVerificationEmail(params: {
   to: string;
   verificationUrl: string;
   expiresInMinutes: number;
+  origin: URL | null;
 }): Promise<void> {
   const message: VerificationEmailMessage = {
     to: params.to,
@@ -38,11 +87,49 @@ export async function sendRegistrationVerificationEmail(params: {
   };
 
   if (customTransport) {
-    await customTransport(message);
+    try {
+      await customTransport(message);
+      return;
+    } catch (error) {
+      if (error instanceof MailProviderNotConfiguredError || error instanceof MailDeliveryError) {
+        throw error;
+      }
+      throw new MailDeliveryError();
+    }
+  }
+
+  const webhook = getConfiguredWebhookProvider();
+  if (webhook) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (webhook.apiKey) headers.Authorization = `Bearer ${webhook.apiKey}`;
+    let response: Response;
+    try {
+      response = await fetch(webhook.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          from: webhook.from,
+          to: message.to,
+          subject: message.subject,
+          verificationUrl: message.verificationUrl,
+          expiresInMinutes: message.expiresInMinutes,
+        }),
+        cache: "no-store",
+      });
+    } catch {
+      throw new MailDeliveryError();
+    }
+    if (!response.ok) {
+      throw new MailDeliveryError(`Mail provider returned status ${response.status}`);
+    }
     return;
   }
 
-  // Default in-memory mock mailbox for local QA/tests (never logs tokens or links to stdout).
+  if (!isMockMailboxAllowed(params.origin)) {
+    throw new MailProviderNotConfiguredError();
+  }
+
+  // Test/localhost-only in-memory mock mailbox (never logs tokens or links to stdout).
   if (mockMailbox.length >= MAX_MOCK_MESSAGES) {
     mockMailbox.shift();
   }
