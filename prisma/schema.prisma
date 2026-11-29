@@ -196,6 +196,9 @@ model Admin {
   createdAt DateTime @default(now())
   sessions  AdminSession[]
   workspaces Workspace[]
+  versionsCreated   ScheduleVersion[] @relation("VersionCreatorAdmin")
+  versionsPublished ScheduleVersion[] @relation("VersionPublisherAdmin")
+  auditEvents       AuditEvent[]      @relation("AuditActorAdmin")
 }
 
 model AdminSession {
@@ -225,6 +228,9 @@ model UserAccount {
   invitationsAccepted WorkspaceInvitation[] @relation("InvitationRecipient")
   sessions            UserSession[]
   teacherAccounts     TeacherAccount[]
+  versionsCreated     ScheduleVersion[] @relation("VersionCreatorUser")
+  versionsPublished   ScheduleVersion[] @relation("VersionPublisherUser")
+  auditEvents         AuditEvent[]      @relation("AuditActorUser")
 }
 
 model Workspace {
@@ -254,6 +260,11 @@ model Workspace {
   lockedSlots LockedSlot[]
   classGroupSubjects ClassGroupSubject[]
   subjectYears SubjectYear[]
+  scheduleVersions ScheduleVersion[]
+  scheduleVersionEntries ScheduleVersionEntry[]
+  scheduleVersionEntryGroups ScheduleVersionEntryGroup[]
+  publication WorkspacePublication?
+  auditEvents AuditEvent[]
 }
 
 model WorkspaceMember {
@@ -353,4 +364,121 @@ model PendingRegistration {
 
   @@index([email, consumedAt])
   @@index([expiresAt])
+}
+
+// ฉบับตารางเรียน (อนุมานสถานะ: publishedAt ว่าง = DRAFT, WorkspacePublication ชี้ถึง = PUBLISHED, เคยเผยแพร่แต่ไม่ชี้ถึง = ARCHIVED)
+model ScheduleVersion {
+  id                    Int       @id @default(autoincrement())
+  workspaceId           Int
+  versionNo             Int
+  createdByUserId       Int?
+  createdByAdminId      Int?
+  createdAt             DateTime  @default(now())
+  publishedByUserId     Int?
+  publishedByAdminId    Int?
+  publishedAt           DateTime?
+  basedOnVersionId      Int?
+  restoredFromVersionId Int?
+  contentHash           String
+  validationSummary     String
+  changeSummary         String?
+
+  workspace         Workspace                   @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  createdByUser     UserAccount?                @relation("VersionCreatorUser", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdByAdmin    Admin?                      @relation("VersionCreatorAdmin", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  publishedByUser   UserAccount?                @relation("VersionPublisherUser", fields: [publishedByUserId], references: [id], onDelete: SetNull)
+  publishedByAdmin  Admin?                      @relation("VersionPublisherAdmin", fields: [publishedByAdminId], references: [id], onDelete: SetNull)
+  basedOnVersion    ScheduleVersion?            @relation("VersionLineage", fields: [workspaceId, basedOnVersionId], references: [workspaceId, id], onDelete: Restrict)
+  derivedVersions   ScheduleVersion[]           @relation("VersionLineage")
+  restoredFrom      ScheduleVersion?            @relation("VersionRestore", fields: [workspaceId, restoredFromVersionId], references: [workspaceId, id], onDelete: Restrict)
+  restoredVersions  ScheduleVersion[]           @relation("VersionRestore")
+  entries           ScheduleVersionEntry[]
+  activePublication WorkspacePublication?       @relation("ActivePublication")
+  auditAsSource     AuditEvent[]                @relation("AuditSourceVersion")
+  auditAsTarget     AuditEvent[]                @relation("AuditTargetVersion")
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, versionNo])
+  @@index([workspaceId, publishedAt])
+}
+
+// คาบเรียนตามฉบับ เก็บ snapshot ชื่อครู วิชา ห้อง กลุ่ม และเวลาคาบ ณ ตอนบันทึกฉบับ
+model ScheduleVersionEntry {
+  id                    Int     @id @default(autoincrement())
+  workspaceId           Int
+  versionId             Int
+  dayOfWeek             Int
+  isLocked              Boolean @default(false)
+  periodId              Int?
+  periodNo              Int
+  startTime             String
+  endTime               String
+  subjectId             Int?
+  subjectCode           String
+  subjectName           String
+  roomId                Int?
+  roomName              String
+  teacherId             Int?
+  teacherCode           String?
+  teacherName           String?
+  primaryClassGroupId   Int?
+  primaryClassGroupName String
+
+  workspace Workspace                   @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  version   ScheduleVersion             @relation(fields: [workspaceId, versionId], references: [workspaceId, id], onDelete: Cascade)
+  groups    ScheduleVersionEntryGroup[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, versionId])
+  @@index([workspaceId, versionId, teacherId])
+}
+
+// กลุ่มเรียนทั้งหมดที่เข้าร่วมในคาบของฉบับ (คาบเรียนร่วมเก็บคาบเดียวและอ้างถึงทุกกลุ่ม)
+model ScheduleVersionEntryGroup {
+  workspaceId    Int
+  entryId        Int
+  groupOrder     Int
+  classGroupId   Int?
+  classGroupName String
+  classGroupYear Int
+
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  entry     ScheduleVersionEntry @relation(fields: [workspaceId, entryId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@id([entryId, groupOrder])
+  @@index([workspaceId, entryId])
+  @@index([workspaceId, classGroupId])
+}
+
+// ตัวชี้ฉบับเผยแพร่ปัจจุบันของแต่ละชุดงาน (ไม่เกิน 1 ฉบับต่อชุดงาน และบังคับอยู่ในชุดเดียวกัน)
+model WorkspacePublication {
+  workspaceId Int      @id
+  versionId   Int      @unique
+  updatedAt   DateTime @default(now())
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  version   ScheduleVersion @relation("ActivePublication", fields: [workspaceId, versionId], references: [workspaceId, id], onDelete: Restrict)
+
+  @@unique([workspaceId, versionId])
+}
+
+// ประวัติการสร้างร่าง เผยแพร่ และย้อนกลับ
+model AuditEvent {
+  id              Int      @id @default(autoincrement())
+  workspaceId     Int
+  actorUserId     Int?
+  actorAdminId    Int?
+  action          String
+  sourceVersionId Int?
+  targetVersionId Int?
+  details         String?
+  createdAt       DateTime @default(now())
+
+  workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actorUser     UserAccount?     @relation("AuditActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorAdmin    Admin?           @relation("AuditActorAdmin", fields: [actorAdminId], references: [id], onDelete: SetNull)
+  sourceVersion ScheduleVersion? @relation("AuditSourceVersion", fields: [workspaceId, sourceVersionId], references: [workspaceId, id], onDelete: Restrict)
+  targetVersion ScheduleVersion? @relation("AuditTargetVersion", fields: [workspaceId, targetVersionId], references: [workspaceId, id], onDelete: Restrict)
+
+  @@index([workspaceId, createdAt])
 }

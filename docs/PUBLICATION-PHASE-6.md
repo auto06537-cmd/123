@@ -46,3 +46,41 @@
 | 6D ตรวจพร้อมนำร่อง | รันเทสต์รวม production build ทดสอบกู้ฐานสำเนาและเปิดจากเบราว์เซอร์ | ผู้ดูแลทดลองครบเส้นทางนำเข้า → จัดตาราง → ตรวจ → เผยแพร่ → ครูดูตาราง ทดสอบ staging กับบัญชีจริงเมื่อมี URL และค่าตั้งต้นพร้อม |
 
 การตรวจสถานะ staging รอบปัจจุบันยังไม่มี URL ฐานทดสอบที่ยืนยันได้ หรือค่าตั้งต้นส่งเมลและ Google OAuth เดินข้อ 6A–6C บนฐานจำลองได้หลังอนุมัติแบบ ส่วนตรวจบัญชีจริงต้องรอ staging
+
+## ผลพัฒนาและตรวจรับ Backend Phase 6 (6A–6B) — 29 พฤศจิกายน 2569
+
+พัฒนาใน worktree และ branch แยก `codex/phase6-publication-backend` จากฐาน `codex/setup-development` (`e63dc85`) โดยยังไม่รวมเข้า `codex/setup-development` และไม่แตะฐานข้อมูลจริง
+
+### สิ่งที่ดำเนินการแล้ว
+
+1. **แบบข้อมูลและ migration (6A)**
+   - เพิ่มโมเดลใน `prisma/schema.prisma` และ migration `prisma/migrations/20261201_phase6_publication/migration.sql` สำหรับ `ScheduleVersion`, `ScheduleVersionEntry`, `ScheduleVersionEntryGroup`, `WorkspacePublication` และ `AuditEvent` โดยคง `Schedule` และ `ScheduleGroup` ไว้เป็นพื้นที่แก้ตารางตามเดิม
+   - เก็บสำเนาชื่อ/รหัสครู รายวิชา ห้องเรียน กลุ่มเรียน และเวลาคาบ (`startTime`/`endTime`) ณ ตอนบันทึกฉบับ และเก็บคาบร่วมเป็น 1 รายการใน `ScheduleVersionEntry` พร้อมกลุ่มเรียนทั้งหมดใน `ScheduleVersionEntryGroup`
+   - ใช้คีย์อ้างอิงคู่รวม `workspaceId` (`(workspaceId, versionId)`, `(workspaceId, entryId)`, `(workspaceId, sourceVersionId)`, `(workspaceId, targetVersionId)`) และ `CHECK` ป้องกันผู้กระทำทั้งสองชนิดพร้อมกัน พร้อมคีย์หลัก `workspaceId` บน `WorkspacePublication` ให้มีฉบับใช้งานได้ไม่เกิน 1 ฉบับต่อชุดงาน
+   - ตรวจ `npx prisma validate`, `npx prisma generate` และ `npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma` ตรงกันทั้งหมด (`No difference detected`)
+
+2. **โมดูลและ API จัดการฉบับร่าง เผยแพร่ ย้อนกลับ และอ่านฉบับใช้งาน (6B)**
+   - สร้าง `lib/publication.ts` เรียกใช้กฎตรวจตารางจาก `app/api/validate/validation.ts` ภายในธุรกรรมเดียวกับข้อมูลที่จะเผยแพร่ พร้อมตรวจ `expectedPublishedVersionId` / `contentHash` (`409`), ป้องกันการเผยแพร่ซ้อนพร้อมกัน, บันทึก `AuditEvent` (`VERSION_DRAFT_CREATED`, `VERSION_PUBLISHED`, `VERSION_RESTORED`) แบบ atomic และคืน `reconciliationWarnings` เมื่อข้อมูลต้นทางเปลี่ยนหรือถูกลบก่อนย้อนกลับ
+   - เพิ่ม API 7 เส้นทางภายใต้ `authorizeWorkspaceAccess`:
+     - `GET /api/publications` (`workspace:read_draft`) — รายการฉบับ สถานะที่อนุมาน (`DRAFT`/`PUBLISHED`/`ARCHIVED`) ฉบับใช้งานปัจจุบัน และประวัติ `AuditEvent`
+     - `POST /api/publications/drafts` (`workspace:write`) — ตรวจและบันทึกร่างใหม่พร้อม snapshot และผลตรวจความพร้อม
+     - `GET /api/publications/versions/[id]` (`workspace:read_draft`) — ดูรายละเอียดและคาบของฉบับในชุดงานเดียวกัน
+     - `POST /api/publications/publish` (`workspace:manage` — Owner และ Legacy Admin เท่านั้น; Editor ได้ `403`) — ตรวจซ้ำและเผยแพร่ในธุรกรรมเดียว
+     - `POST /api/publications/rollback` (`workspace:write`) — คัดลอกฉบับที่เคยเผยแพร่เป็นร่างใหม่พร้อม `restoredFromVersionId` โดยไม่เปลี่ยนฉบับใช้งานจนกว่าจะกดเผยแพร่
+     - `GET /api/published-timetable` (`workspace:read`) — ให้ Viewer และสมาชิกอ่านเฉพาะฉบับที่เผยแพร่อยู่ (รองรับ `?classGroupId=`)
+     - `GET /api/teacher/published-schedule` (`teacher:read_own`) — ให้ครูอ่านเฉพาะคาบสอนของตนเองจากฉบับที่เผยแพร่อยู่ โดยหา `teacherId` จาก `TeacherAccount` ในชุดงานนั้นฝั่งเซิร์ฟเวอร์และตอบ `403` หากระบุ `teacherId` ของผู้อื่น
+   - อัปเดต `app/api/workspaces/route.ts` ให้บัญชีครูที่ผูกเฉพาะ `TeacherAccount` เห็นและเลือกชุดงานที่ผูกไว้ได้ (`role: "TEACHER"`) และให้ `deleteEmpty` ตรวจ `ScheduleVersion` ด้วย พร้อมคง `/api/teacher-schedule` และล็อกอินแอดมินเดิมไว้ใช้งานได้ตามเดิม
+
+### ผลการทดสอบและยืนยันบนฐานจำลอง
+
+- `node --test prisma/workspace-migration.test.cjs` — ผ่าน 6/6 รวมถึงเคส `20261201_phase6_publication` (คงข้อมูลตารางเดิม คาบร่วม `TeacherAccount` และ `AdminSession` ครบ และปฏิเสธ FK ข้ามชุดงาน / `CHECK` ที่ไม่ถูกต้อง)
+- `node --test app/api/publications/publication.test.cjs` — ผ่าน 4/4 ครอบคลุมเผยแพร่ครั้งแรก/ครั้งถัดไป คาบร่วม ความคงที่ของ snapshot หลังแก้ข้อมูลต้นทาง การย้อนกลับพร้อม `reconciliationWarnings` ตัวบล็อก `422` ร่าง/หน้าเก่า `409` การเผยแพร่พร้อมกัน (`[200, 409]`) การ rollback ธุรกรรมเมื่อเขียน `AuditEvent` ล้มเหลว และเมทริกซ์สิทธิ์ครบทุกบทบาท (Legacy Admin, Owner, Editor, Viewer, Teacher, Outsider)
+- `npm run check` (`tsc --noEmit` + ชุดเทสต์ทั้งหมดรวมตรวจ guard 36 routes / 58 handlers) — ผ่าน 136/136
+- `npx prisma migrate deploy` บนฐาน SQLite จำลองทั้งฐานว่างและฐานที่มีข้อมูลเดิมก่อน migration — ผ่านทั้งคู่ (`PRAGMA foreign_key_check` ว่าง และจำนวน `Schedule` / `ScheduleGroup` / `TeacherAccount` / `AdminSession` คงเดิมครบ)
+- `npm run build` — ผ่านสมบูรณ์ สร้าง route API ใหม่ครบทั้ง 7 เส้นทาง
+- ทดสอบเรียก HTTP จริงกับ `next start` บนฐาน SQLite จำลอง — ผ่านครบทุกขั้นตอน (Draft → Editor 403 → Owner Publish → แก้ชื่อครูในฐานแล้ว Viewer/Teacher ยังเห็น snapshot เดิม → Foreign `teacherId` 403 → Publish v2 → Rollback v1 ไม่เปลี่ยนฉบับใช้งาน → Publish v3 → Legacy `/api/teacher-schedule` 200)
+
+### งานที่เหลือถัดไป
+
+- **6C (Frontend UI):** หน้าเปรียบเทียบร่างกับฉบับใช้งาน ประวัติฉบับ/ปุ่มเผยแพร่/ย้อนกลับ และหน้าตารางสอนฉบับใช้งานสำหรับครูและ Viewer
+- **6D (Staging & Pilot UAT):** ทดสอบบน staging จริงเมื่อมี URL, Mail Provider และ Google OAuth พร้อม และรออนุมัติก่อนรัน migration กับฐานข้อมูลจริง

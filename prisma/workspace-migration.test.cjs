@@ -220,3 +220,81 @@ test("20261130 email_password_registration preserves Google/Admin accounts and e
 
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
+
+test("20261201 phase6_publication preserves legacy schedules/shared lessons/teacher accounts and enforces cross-workspace FKs", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  preexistingData(db);
+  for (const name of [
+    "0003_workspace_foundation",
+    "0004_class_group_subject_requirements",
+    "0005_workspace_data_scope",
+    "0006_subject_year_eligibility",
+    "0007_admin_workspace_selection",
+    "0008_user_session_teacher_account",
+    "20261129_group_calendar_rules",
+    "20261130_email_password_registration",
+  ]) apply(db, name);
+
+  db.exec(`
+    INSERT INTO UserAccount (id, googleSubject, email, emailVerifiedAt, displayName) VALUES
+      (10, 'sub-10', 'owner@school.test', CURRENT_TIMESTAMP, 'Owner'),
+      (11, 'sub-11', 'teacher@school.test', CURRENT_TIMESTAMP, 'Teacher');
+    INSERT INTO Workspace (id, name, createdBy) VALUES (2, 'ชุดงานสอง', 10);
+    INSERT INTO TeacherAccount (workspaceId, teacherId, userId) VALUES (1, 5, 11);
+  `);
+
+  const beforeSchedule = db.prepare("SELECT * FROM Schedule ORDER BY id").all();
+  const beforeShared = db.prepare("SELECT * FROM ScheduleGroup ORDER BY scheduleId, classGroupId").all();
+  const beforeTeacherAcc = db.prepare("SELECT * FROM TeacherAccount").all();
+  const beforeAdminSess = db.prepare("SELECT * FROM AdminSession").all();
+
+  apply(db, "20261201_phase6_publication");
+
+  assert.deepEqual(db.prepare("SELECT * FROM Schedule ORDER BY id").all(), beforeSchedule);
+  assert.deepEqual(db.prepare("SELECT * FROM ScheduleGroup ORDER BY scheduleId, classGroupId").all(), beforeShared);
+  assert.deepEqual(db.prepare("SELECT * FROM TeacherAccount").all(), beforeTeacherAcc);
+  assert.deepEqual(db.prepare("SELECT * FROM AdminSession").all(), beforeAdminSess);
+
+  const hash = "a".repeat(64);
+  db.exec(`
+    INSERT INTO ScheduleVersion (id, workspaceId, versionNo, createdByAdminId, publishedByAdminId, publishedAt, contentHash, validationSummary)
+      VALUES (1, 1, 1, 4, 4, CURRENT_TIMESTAMP, '${hash}', '{}');
+    INSERT INTO ScheduleVersion (id, workspaceId, versionNo, createdByUserId, publishedByUserId, publishedAt, contentHash, validationSummary)
+      VALUES (2, 2, 1, 10, 10, CURRENT_TIMESTAMP, '${hash}', '{}');
+  `);
+
+  // Cross-workspace publication pointer is rejected by composite FK.
+  assert.throws(
+    () => db.exec("INSERT INTO WorkspacePublication (workspaceId, versionId) VALUES (1, 2)"),
+    /FOREIGN KEY/,
+  );
+  // Same-workspace pointer succeeds, and at most one pointer per workspace is enforced.
+  db.exec("INSERT INTO WorkspacePublication (workspaceId, versionId) VALUES (1, 1)");
+  db.exec(`INSERT INTO ScheduleVersion (id, workspaceId, versionNo, createdByAdminId, contentHash, validationSummary) VALUES (3, 1, 2, 4, '${hash}', '{}')`);
+  assert.throws(
+    () => db.exec("INSERT INTO WorkspacePublication (workspaceId, versionId) VALUES (1, 3)"),
+    /UNIQUE/,
+  );
+
+  // Cross-workspace restoredFromVersionId and AuditEvent version refs are rejected by composite FK.
+  assert.throws(
+    () => db.exec(`INSERT INTO ScheduleVersion (workspaceId, versionNo, restoredFromVersionId, contentHash, validationSummary) VALUES (1, 3, 2, '${hash}', '{}')`),
+    /FOREIGN KEY/,
+  );
+  assert.throws(
+    () => db.exec("INSERT INTO AuditEvent (workspaceId, action, targetVersionId) VALUES (1, 'VERSION_PUBLISHED', 2)"),
+    /FOREIGN KEY/,
+  );
+  // Invalid publish actor combination (publishedAt without actor, or both actors) rejected by CHECK.
+  assert.throws(
+    () => db.exec(`INSERT INTO ScheduleVersion (workspaceId, versionNo, publishedAt, contentHash, validationSummary) VALUES (1, 4, CURRENT_TIMESTAMP, '${hash}', '{}')`),
+    /CHECK/,
+  );
+  assert.throws(
+    () => db.exec(`INSERT INTO ScheduleVersion (workspaceId, versionNo, publishedByUserId, publishedByAdminId, publishedAt, contentHash, validationSummary) VALUES (1, 5, 10, 4, CURRENT_TIMESTAMP, '${hash}', '{}')`),
+    /CHECK/,
+  );
+
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});

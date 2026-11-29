@@ -37,17 +37,35 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const memberships = await prisma.workspaceMember.findMany({
-      where: { userId: session.userId },
-      orderBy: [{ workspace: { archivedAt: "asc" } }, { workspaceId: "asc" }],
-      select: {
-        role: true,
-        workspace: { select: { id: true, name: true, archivedAt: true, legacyKey: true } },
-      },
-    });
+    const [memberships, teacherLinks] = await Promise.all([
+      prisma.workspaceMember.findMany({
+        where: { userId: session.userId },
+        orderBy: [{ workspace: { archivedAt: "asc" } }, { workspaceId: "asc" }],
+        select: {
+          role: true,
+          workspace: { select: { id: true, name: true, archivedAt: true, legacyKey: true } },
+        },
+      }),
+      prisma.teacherAccount.findMany({
+        where: { userId: session.userId },
+        orderBy: [{ workspace: { archivedAt: "asc" } }, { workspaceId: "asc" }],
+        select: {
+          workspace: { select: { id: true, name: true, archivedAt: true, legacyKey: true } },
+        },
+      }),
+    ]);
+
+    const seen = new Set(memberships.map(m => m.workspace.id));
+    const list = [
+      ...memberships.map(m => ({ ...m.workspace, role: m.role })),
+      ...teacherLinks
+        .filter(link => !seen.has(link.workspace.id))
+        .map(link => ({ ...link.workspace, role: "TEACHER" as const })),
+    ];
+
     return reply({
       actorKind: "user",
-      workspaces: memberships.map(m => ({ ...m.workspace, role: m.role })),
+      workspaces: list,
       activeId: session.active?.id ?? null,
     });
   } catch {
@@ -106,7 +124,7 @@ export async function POST(req: NextRequest) {
           const scope = { where: { workspaceId: workspace.id } };
           const counts = await Promise.all([
             tx.subject.count(scope), tx.room.count(scope), tx.classGroup.count(scope), tx.period.count(scope), tx.teacher.count(scope),
-            tx.workspaceMember.count(scope), tx.workspaceInvitation.count(scope), tx.teacherAccount.count(scope),
+            tx.workspaceMember.count(scope), tx.workspaceInvitation.count(scope), tx.teacherAccount.count(scope), tx.scheduleVersion.count(scope),
           ]);
           if (counts.some(count => count > 0)) return reply({ error: "ชุดงานนี้มีข้อมูลและยังลบถาวรไม่ได้ สามารถเก็บเข้าคลังได้" }, 409);
           await tx.workspace.delete({ where: { id: workspace.id } });
@@ -145,12 +163,18 @@ export async function POST(req: NextRequest) {
         return reply({ id: created.id }, 201);
       }
 
-      const membership = await tx.workspaceMember.findUnique({
-        where: { workspaceId_userId: { workspaceId: id!, userId: userSess.userId } },
-        include: { workspace: true },
-      });
-      if (!membership) return reply({ error: "ไม่พบชุดงาน" }, 404);
-      const workspace = membership.workspace;
+      const [membership, teacherLink] = await Promise.all([
+        tx.workspaceMember.findUnique({
+          where: { workspaceId_userId: { workspaceId: id!, userId: userSess.userId } },
+          include: { workspace: true },
+        }),
+        tx.teacherAccount.findUnique({
+          where: { workspaceId_userId: { workspaceId: id!, userId: userSess.userId } },
+          include: { workspace: true },
+        }),
+      ]);
+      const workspace = membership?.workspace ?? teacherLink?.workspace ?? null;
+      if (!workspace) return reply({ error: "ไม่พบชุดงาน" }, 404);
 
       if (action === "select") {
         if (workspace.archivedAt) return reply({ error: "เปิดชุดงานนี้ไม่ได้จนกว่าจะกู้คืน" }, 409);
@@ -161,7 +185,7 @@ export async function POST(req: NextRequest) {
         return reply({ ok: true });
       }
 
-      if (membership.role !== "OWNER") {
+      if (!membership || membership.role !== "OWNER") {
         return reply({ error: "เฉพาะเจ้าของชุดงาน (Owner) เท่านั้นที่ดำเนินการนี้ได้" }, 403);
       }
 
@@ -192,6 +216,7 @@ export async function POST(req: NextRequest) {
           tx.workspaceMember.count({ where: { workspaceId: workspace.id, userId: { not: userSess.userId } } }),
           tx.workspaceInvitation.count(scope),
           tx.teacherAccount.count(scope),
+          tx.scheduleVersion.count(scope),
         ]);
         if (counts.some(count => count > 0)) {
           return reply({ error: "ชุดงานนี้มีข้อมูลและยังลบถาวรไม่ได้ สามารถเก็บเข้าคลังได้" }, 409);
