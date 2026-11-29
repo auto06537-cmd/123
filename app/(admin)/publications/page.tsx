@@ -1,0 +1,14 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import PublicationManager from "@/components/PublicationManager";
+import { getAuthenticatedSession } from "@/lib/workspace-session";
+
+export default async function PublicationsPage() {
+  const session = await getAuthenticatedSession({ cookies: cookies() });
+  if (!session) redirect("/login");
+  if (!session.active) redirect("/workspaces");
+  if (session.kind === "user" && session.role !== "OWNER" && session.role !== "EDITOR") {
+    redirect("/published-timetable");
+  }
+  return <PublicationManager key={session.active.id} canPublish={session.kind === "admin" || session.role === "OWNER"} />;
+}

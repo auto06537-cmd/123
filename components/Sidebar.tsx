@@ -20,8 +20,15 @@ const navItems = [
   { href: "/periods",          icon: "⏰", label: "คาบเวลา" },
 ];
 
-export default function Sidebar({ workspaceName }: { workspaceName: string }) {
+type SidebarRole = "LEGACY_ADMIN" | "OWNER" | "EDITOR" | "VIEWER" | "TEACHER" | null;
+
+export default function Sidebar({ workspaceName, role }: { workspaceName: string; role: SidebarRole }) {
   const pathname = usePathname();
+  const publishedLink = { href: "/published-timetable", icon: "📅", label: role === "TEACHER" ? "ตารางสอนของฉัน" : "ตารางฉบับเผยแพร่" };
+  const publicationLink = { href: "/publications", icon: "📄", label: "ฉบับตารางและการเผยแพร่" };
+  const links = role === "LEGACY_ADMIN" || role === "OWNER" || role === "EDITOR"
+    ? [...navItems.slice(0, 3), publicationLink, publishedLink, ...navItems.slice(3)]
+    : role === "VIEWER" || role === "TEACHER" ? [publishedLink] : [];
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
 
@@ -38,7 +45,7 @@ export default function Sidebar({ workspaceName }: { workspaceName: string }) {
     }
   }
   return (
-    <aside className="w-56 bg-white border-r border-gray-100 flex flex-col min-h-screen">
+    <aside className="flex w-full flex-col border-b border-gray-100 bg-white md:min-h-screen md:w-56 md:shrink-0 md:border-b-0 md:border-r">
       <div className="px-5 py-5 border-b border-gray-100">
         <div className="flex items-center gap-2">
           <span className="text-xl">🗓️</span>
@@ -50,12 +57,13 @@ export default function Sidebar({ workspaceName }: { workspaceName: string }) {
       <Link href="/workspaces" className="border-b px-5 py-3 text-sm text-indigo-700">
         ชุดงาน: {workspaceName}
       </Link>
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        {navItems.map((item) => {
+      <nav className="flex flex-wrap gap-1 px-3 py-3 md:block md:flex-1 md:space-y-1">
+        {links.map((item) => {
           const active = pathname === item.href;
           return (
             <Link
               key={item.href}
+              aria-current={active ? "page" : undefined}
               href={item.href}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
                 active
