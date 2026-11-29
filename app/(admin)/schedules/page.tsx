@@ -1,4 +1,5 @@
 "use client";
+import { MAX_GENERATION_SEED, parseGenerationSeed } from "@/lib/schedule-seed";
 import { workspaceFetch } from "@/lib/workspace-fetch";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -35,6 +36,10 @@ export default function SchedulesPage() {
   const [periods, setPeriods] = useState<Period[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
+  const [seedInput, setSeedInput] = useState("");
+  const [lastSeed, setLastSeed] = useState<number>();
+  const seed = /^\d+$/.test(seedInput) ? parseGenerationSeed(Number(seedInput)) : undefined;
+  const invalidSeed = seedInput !== "" && seed === undefined;
   const [generating, setGenerating] = useState(false);
   const [generatingAll, setGeneratingAll] = useState(false);
   const [msg, setMsg] = useState("");
@@ -99,6 +104,7 @@ export default function SchedulesPage() {
   // จัดตารางห้องเดียว
   const generate = async () => {
     if (generationLock.current !== null) return;
+    if (invalidSeed) return;
     const groupId = selectedGroupRef.current;
     if (groupId === null) return;
 
@@ -106,11 +112,12 @@ export default function SchedulesPage() {
     setGenerating(true);
     setAllOutcome(null);
     setMsg("");
+    setLastSeed(undefined);
     try {
       const response = await workspaceFetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ classGroupId: groupId }),
+        body: JSON.stringify({ classGroupId: groupId, seed }),
       });
       let payload: unknown = null;
       try {
@@ -119,6 +126,7 @@ export default function SchedulesPage() {
         payload = null;
       }
       if (selectedGroupRef.current !== groupId) return;
+      if (isRecord(payload)) setLastSeed(parseGenerationSeed(payload.seed));
 
       if (!response.ok || !isRecord(payload) || payload.ok !== true) {
         const message = isRecord(payload) ? safeMessage(payload.error) : undefined;
@@ -142,15 +150,17 @@ export default function SchedulesPage() {
   // จัดตารางทั้งชั้นปี (auto จับคู่วิชาสามัญตาม pairKey)
   const submitGenerateAll = async (body?: { year: number; usePairing: true }) => {
     if (generationLock.current !== null) return;
+    if (invalidSeed) return;
     generationLock.current = "all";
     setGeneratingAll(true);
     setMsg("");
+    setLastSeed(undefined);
 
     try {
       const response = await workspaceFetch("/api/generate-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        body: JSON.stringify({ ...body, seed }),
       });
 
       let payload: unknown = null;
@@ -161,6 +171,7 @@ export default function SchedulesPage() {
         payload = null;
       }
 
+      if (isRecord(payload)) setLastSeed(parseGenerationSeed(payload.seed));
       const outcome = normalizeGenerateAllResponse(response.status, payload);
       setAllOutcome(outcome);
 
@@ -208,7 +219,7 @@ export default function SchedulesPage() {
         </div>
         <div className="flex gap-2">
           {/* จัดห้องเดียว */}
-          <button onClick={generate} disabled={generationLock.current !== null || generating || generatingAll || !selectedGroup}
+          <button onClick={generate} disabled={generationLock.current !== null || generating || generatingAll || invalidSeed || !selectedGroup}
             className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
             {generating ? "กำลังจัด..." : "🪄 จัดห้องนี้"}
           </button>
@@ -219,11 +230,28 @@ export default function SchedulesPage() {
             🖨️ พิมพ์
           </button>
           {/* จัดทุกห้อง */}
-          <button onClick={generateAll} disabled={generationLock.current !== null || generating || generatingAll}
+          <button onClick={generateAll} disabled={generationLock.current !== null || generating || generatingAll || invalidSeed}
             className="px-4 py-2 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 disabled:opacity-40 transition-colors">
             {generatingAll ? "กำลังจัดทุกห้อง..." : "🚀 จัดตารางทุกห้อง"}
           </button>
         </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-end gap-3 text-sm">
+        <label className="flex flex-col gap-1">
+          ค่า seed สำหรับจัดซ้ำ
+          <input value={seedInput} onChange={event => setSeedInput(event.target.value)} inputMode="numeric"
+            maxLength={10} disabled={generating || generatingAll} aria-invalid={invalidSeed}
+            placeholder="เว้นว่างเพื่อสุ่ม" className="rounded border px-3 py-2" />
+        </label>
+        {lastSeed !== undefined && (
+          <>
+            <span role="status">ค่า seed รอบล่าสุด: {lastSeed}</span>
+            <button type="button" onClick={() => setSeedInput(String(lastSeed))} disabled={generating || generatingAll}
+              className="rounded border px-3 py-2 text-indigo-700">ใช้ค่าเดิม</button>
+          </>
+        )}
+        {invalidSeed && <p role="alert" className="text-red-700">กรอกจำนวนเต็ม 1 ถึง {MAX_GENERATION_SEED}</p>}
       </div>
 
       {/* แสดงผลจัดทุกห้อง */}

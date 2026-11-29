@@ -4,6 +4,7 @@ const { stripTypeScriptTypes } = require("node:module");
 const { DatabaseSync } = require("node:sqlite");
 const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
+const generationSeed = require("../../../lib/schedule-seed.ts");
 
 const source = readFileSync(__filename.replace(/\.test\.cjs$/, ".ts"), "utf8")
   .replace(/import \{([^}]+)\} from "([^"]+)";/g, (_, bindings, name) => `const {${bindings}} = use("${name}");`)
@@ -37,8 +38,10 @@ function fixture(groupSpecs, options = {}) {
   };
 
   const prisma = { classGroup: { findMany: async () => groups() } };
+  const seenSeeds = [];
   const scheduler = {
-    async generateSchedulePaired(pairs) {
+    async generateSchedulePaired(pairs, db, seed) {
+      seenSeeds.push(seed);
       const plan = new Map();
       const unplaced = [];
       for (const pair of pairs) {
@@ -54,7 +57,8 @@ function fixture(groupSpecs, options = {}) {
       if (options.throwSavePaired) throw new Error("injected save failure");
       insertPlan(plan);
     },
-    async generateSchedule(groupId) {
+    async generateSchedule(groupId, db, seed) {
+      seenSeeds.push(seed);
       const plan = options.failedIds?.has(groupId) ? [] : [{ token: `solo-${groupId}`, groupIds: [groupId] }];
       plan.unplaced = options.failedIds?.has(groupId)
         ? [{ groupIds: [groupId], subjectId: 2, subjectName: "N", missingPeriods: 1, reason: "fixture failure" }]
@@ -70,6 +74,7 @@ function fixture(groupSpecs, options = {}) {
     if (name === "@/lib/auth") return { denyUnlessAdmin: async () => null };
     if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
     if (name === "@/lib/scheduler") return scheduler;
+    if (name === "@/lib/schedule-seed") return generationSeed;
     if (name === "../schedules/data") return {
       isObject: (value) => value !== null && typeof value === "object" && !Array.isArray(value),
       positiveInt: (value) => Number.isInteger(value) && value > 0 ? value : undefined,
@@ -77,7 +82,7 @@ function fixture(groupSpecs, options = {}) {
     throw new Error(`Unexpected import ${name}`);
   };
   runInNewContext(stripTypeScriptTypes(source), { exports, use, console });
-  return { POST: exports.POST, all, db };
+  return { POST: exports.POST, all, db, seenSeeds };
 }
 
 const req = (body = {}) => ({ text: async () => JSON.stringify(body) });
@@ -225,4 +230,22 @@ test("pair generation runtime failure reports all paired groups as failed", asyn
   assert.equal(response.body.ok, false);
   assert.equal(response.body.failureCount, 2);
   assert.equal(all("SELECT * FROM Schedule").length, 0);
+});
+
+test("passes the supplied seed to generation and echoes it in the result", async t => {
+  const { POST, db, seenSeeds } = fixture(specs(2));
+  t.after(() => db.close());
+  const response = await POST(req({ year: 1, seed: 12345 }));
+  assert.equal(response.status, 200);
+  assert.equal(response.body.seed, 12345);
+  assert.deepEqual(seenSeeds, [12345]);
+});
+
+test("rejects malformed seed values before scheduling", async t => {
+  const { POST, db, seenSeeds } = fixture(specs(2));
+  t.after(() => db.close());
+  for (const seed of [null, "123", 0, -1, 2.5, 2147483648]) {
+    assert.equal((await POST(req({ year: 1, seed }))).status, 400);
+  }
+  assert.deepEqual(seenSeeds, []);
 });

@@ -1,3 +1,4 @@
+import { generationRandom } from "./schedule-seed";
 import { prisma, type WorkspaceQueries } from "./workspace-prisma";
 import { isSubjectEligible, subjectYearMismatch, pairedRequirementMismatch, requiredPeriodsByGroup, requirementSignature } from "./group-subject-requirements";
 
@@ -38,8 +39,8 @@ function groupIdsFor(row: Assignment) {
 
 async function loadState(db: Db, targets: number[]) {
   const groups = await db.classGroup.findMany({ where: { id: { in: targets } }, include: { subjectRequirements: true } });
-  const subjects = await db.subject.findMany({ include: { teacherSubjects: true, eligibleYears: true } });
-  const rooms = await db.room.findMany();
+  const subjects = await db.subject.findMany({ orderBy: { id: "asc" }, include: { teacherSubjects: true, eligibleYears: true } });
+  const rooms = await db.room.findMany({ orderBy: { id: "asc" } });
   const periods = await db.period.findMany({ orderBy: { periodNo: "asc" } });
   const teachers = await db.teacher.findMany({ include: { teacherBusy: true } });
   const locks = await db.lockedSlot.findMany({ where: { classGroupId: { in: targets } } });
@@ -110,16 +111,17 @@ async function loadState(db: Db, targets: number[]) {
   };
 }
 
-function shuffle<T>(items: readonly T[]) {
+function shuffle<T>(items: readonly T[], random: () => number) {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
 }
 
-async function generate(groupIds: number[], pairs: number[][], db: Db): Promise<Plan<AssignmentMap>> {
+async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: number): Promise<Plan<AssignmentMap>> {
+  const random = seed === undefined ? Math.random : generationRandom(seed);
   const state = await loadState(db, groupIds);
   if (state.groups.length !== groupIds.length) throw new Error("ไม่พบกลุ่มเรียนที่ต้องการจัดตาราง");
   const plan = new Map<number, Assignment[]>(groupIds.map((id) => [id, []]));
@@ -172,7 +174,7 @@ async function generate(groupIds: number[], pairs: number[][], db: Db): Promise<
     }
     const separate = paired && subject.pairedMode === "SEPARATE_ROOMS";
     const resourceCount = separate ? 2 : 1;
-    const teacherIds = subject.teacherSubjects.map((link) => link.teacherId);
+    const teacherIds = subject.teacherSubjects.map((link) => link.teacherId).sort((a, b) => a - b);
     const requiresTeacher = paired || teacherIds.length > 0;
     if (requiresTeacher && teacherIds.length < resourceCount) {
       report(remaining, `วิชานี้ต้องมีครูผู้สอนอย่างน้อย ${resourceCount} คน`);
@@ -206,12 +208,12 @@ async function generate(groupIds: number[], pairs: number[][], db: Db): Promise<
     function place(size: number) {
       blocked.clear();
       let fallback: { penalty: number; commit: () => void } | undefined;
-      for (const day of shuffle(DAYS)) {
+      for (const day of shuffle(DAYS, random)) {
         if (!paired && (daily.get(day) ?? 0) + size > 2) {
           blocked.add("ครบเพดานคาบรายวิชาต่อวัน");
           continue;
         }
-        for (const start of shuffle(periods.map((_, index) => index))) {
+        for (const start of shuffle(periods.map((_, index) => index), random)) {
           const block = periods.slice(start, start + size);
           if (block.length !== size || block.some((period, i) => i > 0 &&
             (period.periodNo !== block[i - 1].periodNo + 1 || period.startTime !== block[i - 1].endTime))) continue;
@@ -267,28 +269,28 @@ async function generate(groupIds: number[], pairs: number[][], db: Db): Promise<
   }
 
   for (const pair of pairs) {
-    for (const subject of shuffle(state.subjects.filter((item) => item.isCommon))) scheduleSubject(pair, subject);
+    for (const subject of shuffle(state.subjects.filter((item) => item.isCommon), random)) scheduleSubject(pair, subject);
   }
   for (const id of groupIds) {
     const paired = pairs.some((pair) => pair.includes(id));
-    for (const subject of shuffle(state.subjects)) {
+    for (const subject of shuffle(state.subjects, random)) {
       if (!paired || !subject.isCommon) scheduleSubject([id], subject);
     }
   }
   return Object.assign(plan, { unplaced, requirements: state.signature });
 }
 
-export async function generateSchedule(classGroupId: number, db: Db = prisma) {
-  const plan = await generate([classGroupId], [], db);
+export async function generateSchedule(classGroupId: number, db: Db = prisma, seed?: number) {
+  const plan = await generate([classGroupId], [], db, seed);
   return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced, requirements: plan.requirements });
 }
 
-export async function generateSchedulePaired(pairs: number[][], db: Db = prisma) {
+export async function generateSchedulePaired(pairs: number[][], db: Db = prisma, seed?: number) {
   const groupIds = pairs.flat();
   if (pairs.some((pair) => pair.length !== 2) || new Set(groupIds).size !== groupIds.length) {
     throw new Error("แต่ละคู่ต้องมีสองกลุ่มและกลุ่มต้องไม่ซ้ำกัน");
   }
-  return generate(groupIds, pairs, db);
+  return generate(groupIds, pairs, db, seed);
 }
 
 export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>, db = prisma) {

@@ -1,3 +1,4 @@
+import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
 import { denyUnlessAdmin } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBusinessWorkspace } from "@/lib/workspace-session";
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
   }
-  if (!isObject(body) || Object.keys(body).some((key) => key !== "year" && key !== "usePairing")) {
+  if (!isObject(body) || Object.keys(body).some((key) => key !== "year" && key !== "usePairing" && key !== "seed")) {
     return NextResponse.json({ error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
   }
   const year = positiveInt(body.year);
@@ -34,6 +35,12 @@ export async function POST(req: NextRequest) {
       (body.usePairing !== undefined && typeof body.usePairing !== "boolean")) {
     return NextResponse.json({ error: "ชั้นปีหรือโหมดจับคู่ไม่ถูกต้อง" }, { status: 400 });
   }
+
+  const supplied = parseGenerationSeed(body.seed);
+  if (body.seed !== undefined && supplied === undefined) {
+    return NextResponse.json({ error: "ค่า seed ต้องเป็นจำนวนเต็มระหว่าง 1 ถึง 2147483647" }, { status: 400 });
+  }
+  const seed = supplied ?? newGenerationSeed();
 
   const groups = await prisma.classGroup.findMany({
     where: year === undefined ? {} : { year },
@@ -81,7 +88,7 @@ export async function POST(req: NextRequest) {
   const pairedIds = new Set(pairs.flat());
   if (pairs.length) {
     try {
-      const plan = await generateSchedulePaired(pairs, prisma);
+      const plan = await generateSchedulePaired(pairs, prisma, seed);
       if (plan.unplaced.length) {
         for (const group of groups) {
           if (!pairedIds.has(group.id)) continue;
@@ -126,7 +133,7 @@ export async function POST(req: NextRequest) {
   for (const group of groups) {
     if (pairedIds.has(group.id) || invalidPairGroupIds.has(group.id)) continue;
     try {
-      const plan = await generateSchedule(group.id, prisma);
+      const plan = await generateSchedule(group.id, prisma, seed);
       if (plan.unplaced.length) {
         resultsById.set(group.id, {
           classGroup: group.name,
@@ -171,6 +178,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ok: status === "success",
     status,
+    seed,
     successCount,
     failureCount,
     error: status === "partial_success"
