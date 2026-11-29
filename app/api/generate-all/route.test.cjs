@@ -71,8 +71,7 @@ function fixture(groupSpecs, options = {}) {
   const exports = {};
   const use = (name) => {
     if (name === "next/server") return { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
-    if (name === "@/lib/auth") return { denyUnlessAdmin: async () => null };
-    if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
+    if (name === "@/lib/authorization") return { authorizeWorkspaceAccess: async () => ({ ok: true, prisma, workspaceId: 1 }) };
     if (name === "@/lib/scheduler") return scheduler;
     if (name === "@/lib/schedule-seed") return generationSeed;
     if (name === "@/lib/school-calendar") return require("../../../lib/school-calendar.ts");

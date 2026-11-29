@@ -50,7 +50,7 @@ function fixture(schedules, classGroups = groups, subjects = [subject]) {
       lockedSlot: { findMany: async () => [] },
     },
   };
-  bindings.resolveBusinessWorkspace = async () => ({ prisma: bindings.prisma, workspaceId: 1 });
+  bindings.authorizeWorkspaceAccess = async () => ({ ok: true, prisma: bindings.prisma, workspaceId: 1 });
   bindings.validateTimetable = load("validation.ts", bindings, "validateTimetable");
   const get = load("route.ts", bindings, "GET");
   return {

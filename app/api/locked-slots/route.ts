@@ -1,15 +1,12 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:read_draft");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { searchParams } = new URL(req.url);
   const classGroupId = searchParams.get("classGroupId");
@@ -22,11 +19,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { classGroupId, subjectId, periodId, dayOfWeek, label } = await req.json();
 
@@ -47,11 +42,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");

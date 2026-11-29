@@ -1,7 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { denyUnlessAdmin } from "@/lib/auth";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { isImportType, maxImportBytes, parseImportRows, type ImportChange } from "@/lib/excel-import-contract";
 import { applyImport, inspectImport } from "@/lib/excel-import-data";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
@@ -13,11 +12,9 @@ function json(body: object, status = 200) {
 class StaleImport extends Error {}
 
 export async function POST(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
   try {
     const body = await readJsonBody(req, maxImportBytes);
     if (typeof body !== "object" || body === null || !("type" in body) ||
@@ -32,12 +29,14 @@ export async function POST(req: NextRequest) {
     if (!parsed) return json({ error: "รูปแบบข้อมูลหรือจำนวนแถวไม่ถูกต้อง" }, 400);
     if (parsed.issues.length) return json({ issues: parsed.issues, changes: [] }, mode === "confirm" ? 422 : 200);
 
-    const session = req.cookies.get("admin_session")?.value;
+    const session = authz.actorKind === "admin"
+      ? req.cookies.get("admin_session")?.value
+      : req.cookies.get("user_session")?.value;
     if (!session) return json({ error: "กรุณาเข้าสู่ระบบอีกครั้ง" }, 401);
     const tokenFor = (changes: ImportChange[], subjectIds: Map<string, number>) => {
       const referenced = [...new Set(changes.flatMap(change => (change.after.subjectCodes ?? "").split(",").filter(Boolean)))].sort();
       return createHmac("sha256", session).update(JSON.stringify({
-        workspaceId: scope.workspaceId, type, sheet, changes, references: referenced.map(code => [code, subjectIds.get(code)]),
+        workspaceId: authz.workspaceId, type, sheet, changes, references: referenced.map(code => [code, subjectIds.get(code)]),
       })).digest("hex");
     };
 
@@ -54,7 +53,7 @@ export async function POST(req: NextRequest) {
       const { changes, issues, subjectIds } = await inspectImport(tx, type, parsed.rows);
       const expected = tokenFor(changes, subjectIds);
       if (issues.length || !timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"))) throw new StaleImport();
-      await applyImport(tx, type, changes, subjectIds, scope.workspaceId);
+      await applyImport(tx, type, changes, subjectIds, authz.workspaceId);
       return {
         added: changes.filter(change => change.action === "add").length,
         updated: changes.filter(change => change.action === "update").length,

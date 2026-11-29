@@ -21,7 +21,7 @@
 
 > **ข้อห้าม:** ห้าม deploy SQLite บน Serverless ที่ไม่มี persistent local disk (เช่น Vercel, Netlify) หรือ container หลาย replica ที่แชร์ NFS เพราะเสี่ยง lock และไฟล์ฐานข้อมูลเสียหาย
 
-พร้อมเตรียม `Dockerfile` และ `docker-compose.staging.yml` ที่ผูก volume ถาวร `/data` (`DATABASE_URL="file:/data/staging-qa.db"`) ไว้ใน branch นี้แล้วเพื่อให้ deploy ได้ทันทีหลังอนุมัติโฮสต์
+พร้อมเตรียม `Dockerfile`, `.dockerignore` และ `docker-compose.staging.yml` ที่ผูก volume ถาวร `/data` (`DATABASE_URL="file:/data/staging-qa.db"`) ไว้ใน branch นี้แล้วเพื่อให้ deploy ได้ทันทีหลังอนุมัติโฮสต์ (หมายเหตุ: บนเครื่องพัฒนา Windows นี้พบ Docker CLI แต่ **Docker Desktop Linux Engine ยังไม่ได้เปิดทำงาน** (`//./pipe/dockerDesktopLinuxEngine` ไม่พร้อม) จึงยังไม่ได้รัน `docker build` และเปิด container ทดสอบ volume รีสตาร์ตบนเครื่องนี้)
 
 ---
 
@@ -62,7 +62,8 @@
 | **ฐาน SQLite QA + Migration + FK** | **ผ่าน (ฐานจำลอง)** | `npx prisma migrate deploy` บนฐาน QA แยกผ่าน, `PRAGMA foreign_key_check = 0` |
 | **คงข้อมูลหลังรีสตาร์ตบริการ** | **ผ่าน (ฐานจำลอง)** | หยุดและเปิด `next start -p 3108` ใหม่บนฐาน QA เดิม — ฉบับเผยแพร่ v1, Viewer (4 คาบ) และครู (2 คาบ) ยังอ่านได้ครบ (`200`) |
 | **สมัครด้วยอีเมล + ตั้งรหัสผ่าน + ปฏิเสธลิงก์ซ้ำ** | **ผ่าน (mock webhook 202 — ยังไม่ใช่อีเมลกล่องจริง)** | ส่งคำขอ `/api/auth/register` (`202`) → mock HTTP webhook รับลิงก์ → เปิดหน้าตั้งรหัสผ่านใน Chrome → ตั้งรหัสผ่าน → เข้า `/api/workspaces` (`200`) → ออก (`401`) → เข้ากลับ (`200`) → ใช้ลิงก์เดิมซ้ำถูกปฏิเสธ **`409`** (และยืนยันว่าถ้าไม่ตั้ง `MAIL_WEBHOOK_URL` บน production build ระบบคืน `503`) |
-| **นำเข้า Excel + จัดตาราง (Legacy Admin)** | **ผ่าน (ฐานจำลอง)** | Legacy Admin รัน `/api/import` (preview + confirm) และ `/api/generate-all` (`usePairing: true`) ผ่านสมบูรณ์ (`200`) |
+| **นำเข้า Excel + จัดตาราง (Owner ผ่าน Chrome + Legacy Admin + แยกสิทธิ์)** | **ผ่าน (ฐานจำลอง + Chrome จริง)** | Owner (`user_session`) อัปโหลดไฟล์ `.xlsx` ใน `/import` → ตรวจพรีวิว → ยืนยันนำเข้า → เปิด `/schedules` → จัดตารางสำเร็จ (`1` คาบในชุดงานของตน), Legacy Admin (`admin_session`) จัดตารางชุดงานเดิมได้ (`200`), ส่วน Viewer / Teacher / Outsider ถูกปฏิเสธ **`403`** ทุก route และ `npm run check` ผ่าน **149/149** (`npm run build` ผ่าน) |
+| **Build และเปิด Docker Container + คงฉบับเผยแพร่หลังรีสตาร์ต (Volume แยก)** | **รอ Docker Engine / โฮสต์** | เพิ่ม `.dockerignore` แล้ว แต่ Docker Desktop Linux Engine บนเครื่องนี้ไม่ได้เปิดทำงาน (`//./pipe/dockerDesktopLinuxEngine` ไม่พบ) จึงต้องรันทดสอบ `docker compose -f docker-compose.staging.yml up -d --build` และรีสตาร์ตบนเครื่องที่เปิด Docker Engine หรือบนโฮสต์ staging ที่ได้รับอนุญาต |
 | **ย้ายคาบร่วมแบบดูผลก่อนยืนยัน + เผยแพร่ (Owner)** | **ผ่าน (ฐานจำลอง)** | Owner เรียก `/api/schedules/replan/preview` → `confirm` (strategy `DIRECT`) → เผยแพร่ v1 (`200`) |
 | **แยกสิทธิ์ Editor / Viewer / Teacher + Excel + PDF ภาษาไทย (Chrome จริง)** | **ผ่าน (ฐานจำลอง)** | **Editor:** เปิด `/publications` ไม่เห็นปุ่มเผยแพร่ และยิง publish ได้ `403`; **Viewer:** เข้า `/publications` ถูกส่งไป `/published-timetable`, ดาวน์โหลด Excel (4 แถว) + บันทึก PDF ภาษาไทยจริง (`97,200 bytes`, 1 หน้า), publish ได้ `403`; **Teacher:** เข้า `/publications` ถูกส่งไป `/published-timetable`, เห็นเฉพาะ 2 คาบร่วมของตน, ดาวน์โหลด Excel (2 แถว) + บันทึก PDF ภาษาไทยจริง (`89,078 bytes`, 1 หน้า), ขอของครูอื่น/ขอทั้งชุดงานได้ `403` |
 | **ซ้อมกู้ Backup ของ Staging ลง SQLite ไฟล์ใหม่ + เปิดผ่านเว็บ** | **ผ่าน (ฐานจำลอง)** | `VACUUM INTO` (`409,600 bytes`, **`45.18 ms`**) → กู้ลงไฟล์ใหม่ (**`3.26 ms`**) → ตรวจ `PRAGMA integrity_check = ok`, `foreign_key_check = 0` (**`8.87 ms`**) → สตาร์ต `next start` ชี้ไฟล์ที่กู้คืนแล้ว Viewer และครูเปิดอ่านฉบับเผยแพร่ v1 ได้ (`200`) |
@@ -70,8 +71,10 @@
 | **Google Sign-In ด้วยบัญชีจริง (เจ้าของกรอกเอง)** | **ยังไม่ได้ทดสอบ** | รอ URL staging HTTPS + ตั้งค่า Google Cloud OAuth + เจ้าของบัญชี QA ลงชื่อเข้าใช้เอง |
 | **ยืนยัน Deploy บนโฮสต์ HTTPS จริง** | **ยังไม่ได้ทดสอบ** | รออนุมัติโฮสต์ที่มี Persistent Local Volume สำหรับ SQLite |
 
-### 3.3 ข้อค้นพบสำคัญจากการทดสอบ Staging Pilot (ควรแก้ก่อนเปิด Pilot บัญชี Google/Email)
+### 3.3 การแก้ไขสิทธิ์ขั้นนำเข้าและจัดตาราง (ปิดข้อค้นพบเดิมแล้วบน `codex/staging-pilot`)
 
-- **พบว่า `app/api/import/route.ts` และ `app/api/generate-all/route.ts` ยังใช้ `denyUnlessAdmin(req)` (`admin_session` เท่านั้น):**
-  - เมื่อบัญชี **Owner** ที่เข้าสู่ระบบด้วย Google/Email (`user_session`) เรียก `POST /api/import` จะได้ **`401`** (ขณะที่ Legacy Admin ที่ล็อกอินด้วย `admin_session` ใช้งานได้ `200`)
-  - **คำแนะนำ:** ก่อนเปิดให้ Owner บัญชี Google/Email ใช้งานนำเข้าและจัดตารางจริงบน staging ควรปรับ route ธุรกิจชุดเดิมที่ยังเรียก `denyUnlessAdmin` ให้ใช้ `authorizeWorkspaceAccess(req, "workspace:write")` (เพื่อเปิดให้ Owner/Editor และ Legacy Admin ใช้งานร่วมกันได้อย่างปลอดภัยโดยยังคงปฏิเสธ Viewer/Teacher/Outsider)
+- **แก้ไขแล้ว:** ปรับ route ขั้นนำเข้าและจัดตารางทั้งหมด 8 เส้นทาง (`app/api/import/route.ts`, `app/api/generate/route.ts`, `app/api/generate-all/route.ts`, `app/api/schedules/route.ts`, `app/api/classgroups/route.ts`, `app/api/periods/route.ts`, `app/api/validate/route.ts`, `app/api/locked-slots/route.ts`) ให้ใช้ `authorizeWorkspaceAccess` (`workspace:read_draft` สำหรับ `GET` และ `workspace:write` สำหรับ `POST`/`DELETE`) และผูก preview HMAC token ใน `/api/import` ตามชนิด session (`admin_session` / `user_session`) + `workspaceId`
+- **ผลตรวจรับ:**
+  - `npm run check` (`tsc --noEmit` + unit/route tests รวมถึง `app/api/import/permissions.test.cjs`) ผ่าน **149/149**
+  - `npm run build` ผ่านสมบูรณ์
+  - ทดสอบบน Google Chrome จริง (`next start` + ฐาน SQLite QA แยก): **Owner** นำเข้า Excel และจัดตารางของชุดงานตนได้, **Legacy Admin** ใช้งานชุดงานเดิมได้ (`200`), และ **Viewer / ครู / คนนอกชุดงาน** ถูกปฏิเสธ **`403`**

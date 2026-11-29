@@ -1,17 +1,14 @@
 import { noClassroomTimetable } from "@/lib/school-calendar";
 import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSchedule, saveSchedule } from "@/lib/scheduler";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { isObject, positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "../schedules/data";
 
 export async function POST(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const body: unknown = await req.json().catch(() => null);
   const id = isObject(body) ? positiveInt(body.classGroupId) : undefined;
