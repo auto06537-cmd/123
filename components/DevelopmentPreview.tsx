@@ -101,6 +101,93 @@ function SelectGroup() {
   </label>;
 }
 
+type ImportExample = "valid" | "invalid";
+type ImportChange = {
+  row: number;
+  code: string;
+  action: "เพิ่ม" | "แก้ไข";
+  before: string;
+  after: string;
+};
+
+const importChanges: ImportChange[] = [
+  { row: 2, code: "ทส.1005", action: "เพิ่ม", before: "—", after: "การเขียนโปรแกรม · 3 คาบ/สัปดาห์" },
+  { row: 3, code: "ทส.2002", action: "แก้ไข", before: "4 คาบ/สัปดาห์", after: "5 คาบ/สัปดาห์" },
+];
+
+function ImportPreview() {
+  const [example, setExample] = useState<ImportExample | null>(null);
+  const [status, setStatus] = useState("");
+  const hasError = example === "invalid";
+  const buttonStyle = "rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700";
+
+  function selectExample(value: ImportExample) {
+    setExample(value);
+    setStatus("");
+  }
+
+  return (
+    <>
+      <PageHeading title="นำเข้าข้อมูล" description="ทดลองขั้นตอนตรวจข้อมูล Excel ด้วยข้อมูลจำลอง" />
+      <Panel title="เลือกไฟล์จำลอง">
+        <label className="mb-4 block text-sm text-gray-600">อัปโหลดไฟล์จริง (ปิดใน Preview)
+          <input type="file" disabled className="mt-2 block max-w-full text-sm text-gray-400" />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={buttonStyle} aria-pressed={example === "valid"} onClick={() => selectExample("valid")}>
+            ลองไฟล์ที่ตรวจผ่าน
+          </button>
+          <button type="button" className={buttonStyle} aria-pressed={example === "invalid"} onClick={() => selectExample("invalid")}>
+            ลองไฟล์ที่มีข้อผิดพลาด
+          </button>
+        </div>
+      </Panel>
+      {example && (
+        <div className="mt-4 space-y-4">
+          <Panel title="รายการที่จะเปลี่ยน">
+            <p className="mb-3 text-sm text-gray-600">
+              {hasError ? "เพิ่ม 1 รายการ · แก้ไข 1 รายการ · ผิดพลาด 1 แถว" : "เพิ่ม 1 รายการ · แก้ไข 1 รายการ · ไม่มีข้อผิดพลาด"}
+            </p>
+            <Table
+              headers={["แถว", "รหัสวิชา", "การเปลี่ยนแปลง", "ก่อน", "หลัง"]}
+              rows={importChanges.map(({ row, code, action, before, after }) => [row, code, action, before, after])}
+            />
+          </Panel>
+          {hasError && (
+            <Panel title="ข้อผิดพลาดที่ต้องแก้">
+              <Table
+                headers={["ชีต", "แถว", "คอลัมน์", "ข้อผิดพลาด"]}
+                rows={[["รายวิชา", 4, "C · จำนวนคาบต่อสัปดาห์", "ต้องเป็นจำนวนเต็มมากกว่า 0"]]}
+              />
+              <Notice>แก้ข้อมูลให้ครบก่อนยืนยันการนำเข้าทั้งไฟล์</Notice>
+            </Panel>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={buttonStyle} onClick={() => {
+              setExample(null);
+              setStatus("ยกเลิกการนำเข้าจำลองแล้ว");
+            }}>
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={hasError}
+              className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white disabled:bg-gray-200 disabled:text-gray-500"
+              onClick={() => {
+                setExample(null);
+                setStatus("ยืนยันการนำเข้าจำลองแล้ว · เพิ่ม 1 รายการ · แก้ไข 1 รายการ");
+              }}
+            >
+              ยืนยันการนำเข้าจำลอง
+            </button>
+          </div>
+        </div>
+      )}
+      <div role="status" className="mt-3 text-sm text-gray-700">{status}</div>
+    </>
+  );
+}
+
 export default function DevelopmentPreview({ onExit }: { onExit: () => void }) {
   const [page, setPage] = useState<PreviewPage>("dashboard");
   const current = navigation.find((item) => item.id === page) ?? navigation[0];
@@ -136,7 +223,7 @@ export default function DevelopmentPreview({ onExit }: { onExit: () => void }) {
       case "locked-slots":
         return <><PageHeading title="ล็อกคาบ" description="ตัวอย่างคาบที่กำหนดเงื่อนไขไว้" /><Panel title="เงื่อนไขตัวอย่าง"><Table headers={["กลุ่มเรียน", "วัน", "คาบ", "หมายเหตุ"]} rows={[["ปวช.1/1", "พฤหัสบดี", "7", "กิจกรรมตัวอย่าง"], ["ปวช.2/1", "จันทร์", "1", "ล็อกตัวอย่าง"]]} /><Notice>เพิ่มหรือลบ Locked Slot ไม่ได้ใน Preview</Notice></Panel></>;
       case "import":
-        return <><PageHeading title="นำเข้าข้อมูล" description="ตัวอย่างหน้าสำหรับนำเข้าข้อมูลตาราง" /><Panel title="นำเข้าไฟล์"><div className="rounded-xl border-2 border-dashed border-gray-200 p-10 text-center"><div className="text-3xl">📄</div><p className="mt-3 text-sm text-gray-600">เลือกไฟล์ตัวอย่างเพื่อดูหน้าจอ (การอัปโหลดถูกปิด)</p><input aria-label="เลือกไฟล์ (ปิดใน Preview)" type="file" disabled className="mx-auto mt-4 block max-w-full text-sm text-gray-400" /><div className="mt-5"><DisabledAction label="นำเข้าข้อมูล" explanation="ปิดการนำเข้าเพื่อป้องกันการเขียนฐานข้อมูล" /></div></div></Panel></>;
+        return <ImportPreview />;
       case "print":
         return <><PageHeading title="พิมพ์ตาราง" description="ตัวอย่างหน้าจัดเตรียมตารางสำหรับพิมพ์" /><Panel title="ตัวอย่างเอกสาร"><SelectGroup /><div className="rounded-lg border border-gray-200 bg-white p-6"><div className="mb-5 text-center"><h2 className="font-semibold text-gray-800">ตารางเรียนประจำสัปดาห์</h2><p className="text-sm text-gray-500">{groups[0].name} · ข้อมูลจำลอง</p></div><ScheduleTable /></div><div className="mt-4"><DisabledAction label="พิมพ์ตาราง" explanation="การพิมพ์ถูกปิดในโหมดตัวอย่าง" /></div></Panel></>;
       case "periods":
