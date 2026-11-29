@@ -20,6 +20,7 @@ const migrations = [
   "0007_admin_workspace_selection",
   "0008_user_session_teacher_account",
   "20261129_group_calendar_rules",
+  "20261130_email_password_registration",
 ];
 
 function applyMigration(db, name) {
@@ -88,12 +89,12 @@ async function setupHarness(t) {
     migrations.forEach(name => applyMigration(sqlite, name));
     sqlite.exec(`
       INSERT INTO Admin (id, username, password) VALUES (1, 'legacy-admin', 'hash');
-      INSERT INTO UserAccount (id, googleSubject, email, displayName) VALUES
-        (10, 'sub-owner', 'owner@school.test', 'Owner'),
-        (11, 'sub-editor', 'editor@school.test', 'Editor'),
-        (12, 'sub-viewer', 'viewer@school.test', 'Viewer'),
-        (20, 'sub-t1', 'teacher1@school.test', 'ครูสมชาย'),
-        (21, 'sub-t2', 'teacher2@school.test', 'ครูสมหญิง');
+      INSERT INTO UserAccount (id, googleSubject, email, emailVerifiedAt, displayName) VALUES
+        (10, 'sub-owner', 'owner@school.test', CURRENT_TIMESTAMP, 'Owner'),
+        (11, 'sub-editor', 'editor@school.test', CURRENT_TIMESTAMP, 'Editor'),
+        (12, 'sub-viewer', 'viewer@school.test', CURRENT_TIMESTAMP, 'Viewer'),
+        (20, 'sub-t1', 'teacher1@school.test', CURRENT_TIMESTAMP, 'ครูสมชาย'),
+        (21, 'sub-t2', 'teacher2@school.test', CURRENT_TIMESTAMP, 'ครูสมหญิง');
 
       INSERT INTO Workspace (id, name, createdBy) VALUES
         (2, 'ชุด A', 10),

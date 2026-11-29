@@ -78,9 +78,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (!teacher) return reply({ error: "ไม่พบข้อมูลครูในชุดงานนี้" }, 404);
 
       const user = userId
-        ? await tx.userAccount.findUnique({ where: { id: userId }, select: { id: true, email: true, displayName: true } })
-        : await tx.userAccount.findUnique({ where: { email: email! }, select: { id: true, email: true, displayName: true } });
-      if (!user) return reply({ error: "ไม่พบบัญชี Google ที่ยืนยันแล้วนี้ในระบบ" }, 404);
+        ? await tx.userAccount.findUnique({ where: { id: userId }, select: { id: true, email: true, emailVerifiedAt: true, displayName: true } })
+        : await tx.userAccount.findUnique({ where: { email: email! }, select: { id: true, email: true, emailVerifiedAt: true, displayName: true } });
+      if (!user) return reply({ error: "ไม่พบบัญชีผู้ใช้ที่ยืนยันอีเมลแล้วนี้ในระบบ" }, 404);
+      if (!user.emailVerifiedAt) {
+        return reply({ error: "บัญชีนี้ยังไม่ได้ยืนยันความเป็นเจ้าของอีเมล จึงยังไม่สามารถผูกบัญชีครูได้" }, 403);
+      }
 
       const [existingByTeacher, existingByUser] = await Promise.all([
         tx.teacherAccount.findUnique({ where: { workspaceId_teacherId: { workspaceId, teacherId: teacher.id } } }),

@@ -154,3 +154,60 @@ test("0008 migration adds UserSession and TeacherAccount, preserves legacy data,
 
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
+
+test("20261130 email_password_registration preserves Google/Admin accounts and enforces single auth method", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  preexistingData(db);
+  for (const name of [
+    "0003_workspace_foundation",
+    "0004_class_group_subject_requirements",
+    "0005_workspace_data_scope",
+    "0006_subject_year_eligibility",
+    "0007_admin_workspace_selection",
+    "0008_user_session_teacher_account",
+    "20261129_group_calendar_rules",
+  ]) apply(db, name);
+
+  db.exec(`
+    INSERT INTO UserAccount (id, googleSubject, email, displayName) VALUES (10, 'sub-google-10', 'google@school.test', 'Google User');
+    INSERT INTO Workspace (id, name, createdBy) VALUES (2, 'ชุด Google', 10);
+    INSERT INTO WorkspaceMember (workspaceId, userId, role) VALUES (2, 10, 'OWNER');
+    INSERT INTO UserSession (tokenHash, userId, activeWorkspaceId, expiresAt) VALUES ('${"b".repeat(64)}', 10, 2, '2099-01-01');
+  `);
+
+  const adminBefore = db.prepare("SELECT * FROM Admin").all();
+  const adminSessBefore = db.prepare("SELECT * FROM AdminSession").all();
+  const memberBefore = db.prepare("SELECT * FROM WorkspaceMember").all();
+
+  apply(db, "20261130_email_password_registration");
+
+  assert.deepEqual(db.prepare("SELECT * FROM Admin").all(), adminBefore);
+  assert.deepEqual(db.prepare("SELECT * FROM AdminSession").all(), adminSessBefore);
+  assert.deepEqual(db.prepare("SELECT * FROM WorkspaceMember").all(), memberBefore);
+
+  const migratedGoogle = db.prepare("SELECT * FROM UserAccount WHERE id = 10").get();
+  assert.equal(migratedGoogle.googleSubject, "sub-google-10");
+  assert.equal(migratedGoogle.email, "google@school.test");
+  assert.equal(migratedGoogle.passwordHash, null);
+  assert.equal(migratedGoogle.emailVerifiedAt, migratedGoogle.createdAt);
+
+  // Email+password account works with googleSubject=NULL and emailVerifiedAt=NULL.
+  db.exec("INSERT INTO UserAccount (id, googleSubject, email, passwordHash, emailVerifiedAt, displayName) VALUES (11, NULL, 'pw@school.test', '$2b$10$hash', NULL, 'PW User')");
+
+  // DB rejects account with neither auth method or with both Google and password simultaneously.
+  assert.throws(
+    () => db.exec("INSERT INTO UserAccount (googleSubject, email, passwordHash) VALUES (NULL, 'none@school.test', NULL)"),
+    /CHECK/,
+  );
+  assert.throws(
+    () => db.exec("INSERT INTO UserAccount (googleSubject, email, passwordHash) VALUES ('sub-both', 'both@school.test', '$2b$10$hash')"),
+    /CHECK/,
+  );
+  assert.throws(
+    () => db.exec("INSERT INTO UserAccount (googleSubject, email, passwordHash) VALUES (NULL, 'google@school.test', '$2b$10$hash')"),
+    /UNIQUE/,
+  );
+
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});

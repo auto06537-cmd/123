@@ -20,6 +20,7 @@ const migrations = [
   "0007_admin_workspace_selection",
   "0008_user_session_teacher_account",
   "20261129_group_calendar_rules",
+  "20261130_email_password_registration",
 ];
 
 function applyMigration(db, name) {

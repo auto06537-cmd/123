@@ -11,6 +11,7 @@ import {
   fetchGoogleJwks,
   getGoogleOidcConfig,
   GOOGLE_OIDC_COOKIE_NAME,
+  GoogleAccountEmailConflictError,
   sanitizeInternalRedirect,
   upsertGoogleUserAccount,
   verifyGoogleIdToken,
@@ -122,6 +123,13 @@ export async function GET(req: NextRequest) {
     setUserSessionCookie(response, config.origin, session.token, session.expiresAt);
     return response;
   } catch (error) {
+    if (error instanceof GoogleAccountEmailConflictError) {
+      return fail(
+        config.origin,
+        "อีเมลนี้ถูกสมัครใช้งานด้วยรหัสผ่านไว้แล้ว ระบบไม่ผูกบัญชีให้อัตโนมัติ กรุณาเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน",
+        409,
+      );
+    }
     const message = error instanceof Error && error.message === "Google email is not verified"
       ? "บัญชี Google นี้ยังไม่ได้ยืนยันอีเมล"
       : "ยืนยันตัวตนด้วย Google ไม่สำเร็จ";

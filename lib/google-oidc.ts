@@ -293,34 +293,74 @@ export async function exchangeGoogleAuthorizationCode(params: {
   return { idToken: data.id_token };
 }
 
+export class GoogleAccountEmailConflictError extends Error {
+  constructor() {
+    super("Google email conflicts with an existing password-based account");
+    this.name = "GoogleAccountEmailConflictError";
+  }
+}
+
 export type UserAccountStore = {
   userAccount: {
-    findUnique(args: { where: { googleSubject: string }; select: { id: true; email: true; displayName: true } }): Promise<{ id: number; email: string; displayName: string | null } | null>;
-    update(args: { where: { id: number }; data: { email: string; displayName: string | null }; select: { id: true; email: true; displayName: true } }): Promise<{ id: number; email: string; displayName: string | null }>;
-    create(args: { data: { googleSubject: string; email: string; displayName: string | null }; select: { id: true; email: true; displayName: true } }): Promise<{ id: number; email: string; displayName: string | null }>;
+    findUnique(args: {
+      where: { googleSubject: string } | { email: string };
+      select: { id: true; googleSubject?: true; email: true; emailVerifiedAt?: true; displayName: true };
+    }): Promise<{ id: number; googleSubject?: string | null; email: string; emailVerifiedAt?: Date | null; displayName: string | null } | null>;
+    update(args: {
+      where: { id: number };
+      data: { email: string; displayName: string | null; emailVerifiedAt?: Date };
+      select: { id: true; email: true; displayName: true };
+    }): Promise<{ id: number; email: string; displayName: string | null }>;
+    create(args: {
+      data: { googleSubject: string; email: string; emailVerifiedAt: Date; displayName: string | null };
+      select: { id: true; email: true; displayName: true };
+    }): Promise<{ id: number; email: string; displayName: string | null }>;
   };
 };
 
-// Uses Google `sub` as the stable primary identity. Changing email on the same `sub` updates the existing account.
+// Uses Google `sub` as the stable primary identity. Never auto-links a password-based account by email.
 export async function upsertGoogleUserAccount(store: UserAccountStore, identity: VerifiedGoogleIdentity) {
   const existing = await store.userAccount.findUnique({
     where: { googleSubject: identity.sub },
-    select: { id: true, email: true, displayName: true },
+    select: { id: true, email: true, emailVerifiedAt: true, displayName: true },
   });
   if (existing) {
-    if (existing.email === identity.email && existing.displayName === identity.displayName) {
+    if (existing.email !== identity.email) {
+      const collision = await store.userAccount.findUnique({
+        where: { email: identity.email },
+        select: { id: true, email: true, displayName: true },
+      });
+      if (collision && collision.id !== existing.id) {
+        throw new GoogleAccountEmailConflictError();
+      }
+    }
+    if (existing.email === identity.email && existing.displayName === identity.displayName && existing.emailVerifiedAt) {
       return existing;
     }
     return store.userAccount.update({
       where: { id: existing.id },
-      data: { email: identity.email, displayName: identity.displayName },
+      data: {
+        email: identity.email,
+        displayName: identity.displayName,
+        emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
+      },
       select: { id: true, email: true, displayName: true },
     });
   }
+
+  const existingByEmail = await store.userAccount.findUnique({
+    where: { email: identity.email },
+    select: { id: true, googleSubject: true, email: true, displayName: true },
+  });
+  if (existingByEmail) {
+    throw new GoogleAccountEmailConflictError();
+  }
+
   return store.userAccount.create({
     data: {
       googleSubject: identity.sub,
       email: identity.email,
+      emailVerifiedAt: new Date(),
       displayName: identity.displayName,
     },
     select: { id: true, email: true, displayName: true },

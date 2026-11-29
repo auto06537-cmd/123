@@ -126,3 +126,34 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - เอาฟิลด์ปฏิทินสามตัวที่ประกาศเกินออกจากโมเดล `Workspace` ใน Prisma ฟิลด์ยังอยู่ที่ `ClassGroup` ตรงกับ migration เดิม Prisma ตรวจแล้วไม่มีส่วนต่าง
 - `npm run check` ผ่าน 125/125 และ production build ผ่าน บน Microsoft Edge ใช้ Google จำลองสลับ A → B แล้วหน้าแสดงเฉพาะชุดงานของ B API ของ B คืน 200 และเซสชันเก่าของ A คืน 401
 - การตรวจ Google บัญชีจริงบน staging และการเชื่อมตารางเผยแพร่ให้ครูยังเป็นงานถัดไป
+
+## การสมัครบัญชีด้วย Google และอีเมล/รหัสผ่าน (branch `codex/account-registration`)
+
+### การออกแบบ Schema และ Migration (`20261130_email_password_registration`)
+- ปรับโมเดล `UserAccount` ใน `prisma/schema.prisma` และเพิ่ม migration `prisma/migrations/20261130_email_password_registration/migration.sql`:
+  - เปลี่ยน `googleSubject` เป็น nullable (`String? @unique`) และเพิ่ม `passwordHash String?`, `emailVerifiedAt DateTime?`
+  - ข้อบังคับระดับฐาน (`CHECK`): `("googleSubject" IS NOT NULL AND "passwordHash" IS NULL) OR ("googleSubject" IS NULL AND "passwordHash" IS NOT NULL)` เพื่อรับประกันว่าทุกบัญชีมีวิธีพิสูจน์ตัวตน 1 วิธี และป้องกันการผูกบัญชี Google กับรหัสผ่านอัตโนมัติในระดับฐานข้อมูล
+  - **การรักษาบัญชีเดิม:** ตาราง `Admin` และ `AdminSession` ไม่ถูกแก้ไข; แถว `UserAccount` เดิมทั้งหมด (มาจาก Google OIDC) คง `id`, `googleSubject`, `email`, `displayName`, `createdAt` และความสัมพันธ์เดิมครบ พร้อมตั้ง `emailVerifiedAt = createdAt` ให้บัญชี Google เดิมทั้งหมด (ทดสอบบน SQLite จำลองเท่านั้น ยังไม่รันกับฐานจริง รออนุมัติแยก)
+  - **ข้อเสนอขั้นตอนเชื่อมบัญชี Google + รหัสผ่านในอนาคต (ยังไม่เปิดใช้งาน):** หากต้องการเชื่อมบัญชีต้องให้ผู้ใช้เข้าสู่ระบบด้วยวิธีแรกก่อน แล้วพิสูจน์ตัวตนด้วยวิธีที่สองอย่างชัดแจ้ง (เช่น ยืนยันรหัสผ่านเดิมพร้อมผ่าน OIDC ที่ยืนยัน `email_verified=true` และอีเมลตรงกัน) จึงค่อยอนุมัติ schema/flow เชื่อมบัญชี
+
+### ไฟล์ที่เพิ่มและแก้ไข
+- `prisma/schema.prisma`, `prisma/migrations/20261130_email_password_registration/migration.sql`, `prisma/workspace-migration.test.cjs`
+- `lib/rate-limit.ts`: ตัวจำกัดความถี่คำขอสำหรับสมัครสมาชิกและลองรหัสผ่าน (คืน HTTP 429 พร้อม `Retry-After`)
+- `lib/google-oidc.ts` และ `app/api/auth/google/callback/route.ts`: ตั้ง `emailVerifiedAt` ให้บัญชี Google และโยน `GoogleAccountEmailConflictError` (HTTP 409) หากอีเมลชนกับบัญชีรหัสผ่านเดิมเพื่อไม่ผูกบัญชีอัตโนมัติ
+- `app/api/auth/register/route.ts` และ `app/api/auth/email-login/route.ts`: สมัครและเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน (`bcryptjs`, ตรวจขนาด payload 4KB และ `Origin`, จับ `P2002` กันสมัครซ้ำพร้อมกัน, ใช้ constant-cost fallback hash, ออก `UserSession` และล้าง `admin_session` เดิม)
+- `app/api/invitations/accept/route.ts` และ `app/api/workspaces/[id]/teacher-accounts/route.ts`: ปฏิเสธบัญชีที่ `emailVerifiedAt === null` (HTTP 403) ไม่ให้รับคำเชิญหรือผูกบัญชีครูจากการจับคู่อีเมล
+- `app/register/page.tsx`, `components/RegisterPageClient.tsx`, `components/LoginPageClient.tsx`: หน้า `/register` ภาษาไทย (ปุ่มสมัครด้วย Google ที่แสดงสถานะชัดเมื่อยังไม่ได้ตั้งค่า OAuth + ฟอร์มอีเมล/รหัสผ่าน/ยืนยันรหัสผ่าน), เพิ่มแท็บเข้าสู่ระบบด้วยอีเมล/Google ควบคู่แท็บผู้ดูแลระบบเดิมใน `/login` และลิงก์เชื่อมทั้งสองหน้า
+- `app/api/auth/register/route.test.cjs` และอัปเดตรายการ migration ในเทสต์เดิมที่อ้าง `PrismaClient`
+
+### ผลการทดสอบจริง
+- `npx prisma validate` และ `npx prisma migrate diff`: ผ่าน ไม่มีส่วนต่างของ schema
+- `npx prisma migrate deploy` บน SQLite จำลอง: รันครบ 11 migrations สำเร็จ และ `PRAGMA foreign_key_check` คืนค่าว่าง (`[]`)
+- `npm run check`: ผ่านทั้งหมด **129/129** เทสต์ (0 fail)
+- `npm run build`: ผ่านสมบูรณ์ (สร้างหน้า `/register`, `/login`, `/workspaces` และ API `/api/auth/register`, `/api/auth/email-login` ครบ)
+- Live HTTP E2E กับ `next start -p 3100` บนฐาน SQLite จำลอง: ผ่านครบ 10 ขั้น (GET `/register` ภาษาไทยพร้อมข้อความสถานะ OAuth, สมัครด้วยอีเมล, สร้างชุดงานของตัวเอง, ปฏิเสธชุดของคนอื่นและ legacy ด้วย 404, logout, สมัครซ้ำ 409, รหัสผ่านผิด 401, เข้าสู่ระบบกลับด้วยอีเมล+รหัสผ่าน, และ Admin เดิมเข้าสู่ระบบได้ตามเดิม)
+
+### รายการที่ยังค้าง
+- **การทดสอบเบราว์เซอร์ Chrome ผ่านเครื่องมือ Browser ของ Antigravity:** ยังค้าง — เรียกทดสอบผ่าน `browser` subagent แล้วพบว่าเครื่องมือ `webview_browser` คืน `OP_TIMEOUT` ในทุกคำสั่ง (แม้กระทั่ง `page.url()` และ `page.context().newPage()`) จึงยังไม่สามารถยืนยันการคลิกบนหน้า Chrome จริงได้ในรอบนี้
+- **Google Sign-In กับบัญชีจริงบน staging:** ยังไม่ได้ทดสอบ (ผ่านเฉพาะ Google จำลองในชุดทดสอบอัตโนมัติ)
+- **Migration กับฐานข้อมูลจริง:** ยังไม่ได้รัน ต้องขออนุมัติแยกและสำรองฐานก่อนนำไปใช้จริง
+

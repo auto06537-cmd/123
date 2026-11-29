@@ -213,8 +213,10 @@ model AdminSession {
 
 model UserAccount {
   id                  Int                   @id @default(autoincrement())
-  googleSubject       String                @unique
+  googleSubject       String?               @unique
   email               String                @unique
+  passwordHash        String?
+  emailVerifiedAt     DateTime?
   displayName         String?
   createdAt           DateTime              @default(now())
   workspaces          Workspace[]           @relation("WorkspaceCreator")

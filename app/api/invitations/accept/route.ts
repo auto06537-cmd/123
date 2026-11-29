@@ -45,9 +45,12 @@ export async function POST(req: NextRequest) {
     return await prisma.$transaction(async tx => {
       const user = await tx.userAccount.findUnique({
         where: { id: session.userId },
-        select: { id: true, email: true },
+        select: { id: true, email: true, emailVerifiedAt: true },
       });
       if (!user) return reply({ error: "ไม่พบบัญชีผู้ใช้" }, 401);
+      if (!user.emailVerifiedAt) {
+        return reply({ error: "บัญชีนี้ยังไม่ได้ยืนยันความเป็นเจ้าของอีเมล จึงยังไม่สามารถรับคำเชิญจากการจับคู่อีเมลได้" }, 403);
+      }
 
       const invitation = await tx.workspaceInvitation.findUnique({
         where: { tokenHash },
