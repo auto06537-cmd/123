@@ -25,12 +25,10 @@ ALTER TABLE "new_UserAccount" RENAME TO "UserAccount";
 CREATE UNIQUE INDEX "UserAccount_googleSubject_key" ON "UserAccount"("googleSubject");
 CREATE UNIQUE INDEX "UserAccount_email_key" ON "UserAccount"("email");
 
--- Unverified email/password registrations stay pending here and never reserve an email in UserAccount.
+-- Unverified email registration requests wait here without storing any password or reserving UserAccount.
 CREATE TABLE "PendingRegistration" (
     "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     "email" TEXT NOT NULL,
-    "passwordHash" TEXT NOT NULL,
-    "displayName" TEXT,
     "tokenHash" TEXT NOT NULL CHECK (length("tokenHash") = 64 AND "tokenHash" NOT GLOB '*[^0-9a-f]*'),
     "expiresAt" DATETIME NOT NULL,
     "consumedAt" DATETIME,

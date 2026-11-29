@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import {
   createUserSession,
@@ -7,7 +8,13 @@ import {
   setUserSessionCookie,
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientRateLimitKey, recordRateLimitAttempt } from "@/lib/rate-limit";
+import {
+  BcryptConcurrencyLimitError,
+  checkRateLimit,
+  getClientRateLimitKey,
+  recordRateLimitAttempt,
+  withBcryptConcurrencyLimit,
+} from "@/lib/rate-limit";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject } from "@/app/api/schedules/data";
 
@@ -15,6 +22,8 @@ export const dynamic = "force-dynamic";
 
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_MAX_PER_IP = 15;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_BYTES = 72;
 
 function reply(body: object, status: number, extraHeaders?: Record<string, string>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...extraHeaders } });
@@ -73,10 +82,71 @@ export async function POST(req: NextRequest) {
     return reply({ error: "ลิงก์ยืนยันอีเมลไม่ถูกต้อง" }, 400);
   }
 
+  const password = body.password;
+  const confirmPassword = body.confirmPassword;
+  if (
+    typeof password !== "string" ||
+    typeof confirmPassword !== "string" ||
+    password.includes("\0") ||
+    confirmPassword.includes("\0")
+  ) {
+    return reply({ error: "กรุณากรอกรหัสผ่านและยืนยันรหัสผ่านให้ถูกต้อง" }, 400);
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return reply({ error: `รหัสผ่านต้องมีความยาวอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร` }, 400);
+  }
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    return reply({ error: `รหัสผ่านต้องไม่เกิน ${MAX_PASSWORD_BYTES} ไบต์` }, 400);
+  }
+  if (password !== confirmPassword) {
+    return reply({ error: "รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน" }, 400);
+  }
+
+  const rawDisplayName = body.displayName;
+  if (rawDisplayName !== undefined && rawDisplayName !== null && typeof rawDisplayName !== "string") {
+    return reply({ error: "ชื่อที่แสดงไม่ถูกต้อง" }, 400);
+  }
+  const displayName = typeof rawDisplayName === "string" && rawDisplayName.trim()
+    ? rawDisplayName.trim().slice(0, 100)
+    : null;
+
   const tokenHash = hashToken(token);
-  const now = new Date();
+  const preNow = new Date();
 
   try {
+    // Pre-validate pending token before spending CPU on bcrypt.
+    const prePending = await prisma.pendingRegistration.findUnique({
+      where: { tokenHash },
+      select: { id: true, email: true, expiresAt: true, consumedAt: true },
+    });
+    if (!prePending) {
+      return reply({ error: "ไม่พบลิงก์ยืนยันอีเมลนี้" }, 404);
+    }
+    if (prePending.consumedAt) {
+      return reply({ error: "ลิงก์ยืนยันอีเมลนี้ถูกใช้งานหรือยกเลิกไปแล้ว" }, 409);
+    }
+    if (prePending.expiresAt.getTime() <= preNow.getTime()) {
+      await prisma.pendingRegistration.updateMany({
+        where: { id: prePending.id, consumedAt: null },
+        data: { consumedAt: preNow },
+      });
+      return reply({ error: "ลิงก์ยืนยันอีเมลนี้หมดอายุแล้ว กรุณาสมัครใหม่อีกครั้ง" }, 410);
+    }
+
+    const preExisting = await prisma.userAccount.findUnique({
+      where: { email: prePending.email },
+      select: { id: true },
+    });
+    if (preExisting) {
+      return reply(
+        { error: "อีเมลนี้มีบัญชีที่ยืนยันแล้วในระบบ ระบบไม่ผูกบัญชีให้อัตโนมัติ กรุณาเข้าสู่ระบบด้วยวิธีเดิม" },
+        409,
+      );
+    }
+
+    const passwordHash = await withBcryptConcurrencyLimit(() => bcrypt.hash(password, 10));
+    const now = new Date();
+
     const outcome = await prisma.$transaction(async tx => {
       const pending = await tx.pendingRegistration.findUnique({
         where: { tokenHash },
@@ -97,7 +167,7 @@ export async function POST(req: NextRequest) {
 
       // Single-use atomic claim prevents duplicate activation under concurrent requests.
       const claimed = await tx.pendingRegistration.updateMany({
-        where: { id: pending.id, consumedAt: null },
+        where: { id: pending.id, consumedAt: null, expiresAt: { gt: now } },
         data: { consumedAt: now },
       });
       if (claimed.count !== 1) {
@@ -120,10 +190,10 @@ export async function POST(req: NextRequest) {
       const created = await tx.userAccount.create({
         data: {
           email: pending.email,
-          passwordHash: pending.passwordHash,
+          passwordHash,
           googleSubject: null,
           emailVerifiedAt: now,
-          displayName: pending.displayName,
+          displayName,
         },
         select: { id: true },
       });
@@ -146,6 +216,13 @@ export async function POST(req: NextRequest) {
     setUserSessionCookie(response, origin, session.token, session.expiresAt);
     return response;
   } catch (error) {
+    if (error instanceof BcryptConcurrencyLimitError) {
+      return reply(
+        { error: "ระบบกำลังประมวลผลคำขอจำนวนมาก กรุณาลองใหม่อีกครั้งในอีกสักครู่" },
+        429,
+        { "Retry-After": "1" },
+      );
+    }
     if (isUniqueEmailError(error)) {
       return reply(
         { error: "อีเมลนี้มีบัญชีที่ยืนยันแล้วในระบบ ระบบไม่ผูกบัญชีให้อัตโนมัติ กรุณาเข้าสู่ระบบด้วยวิธีเดิม" },

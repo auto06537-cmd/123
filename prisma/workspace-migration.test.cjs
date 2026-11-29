@@ -209,12 +209,14 @@ test("20261130 email_password_registration preserves Google/Admin accounts and e
     /UNIQUE/,
   );
 
-  // PendingRegistration enforces 64-char hex tokenHash and stores unverified registrations separately.
+  // PendingRegistration enforces 64-char hex tokenHash and stores no password.
   assert.throws(
-    () => db.exec("INSERT INTO PendingRegistration (email, passwordHash, tokenHash, expiresAt) VALUES ('p@school.test', '$2b$10$h', 'raw-token', '2099-01-01')"),
+    () => db.exec("INSERT INTO PendingRegistration (email, tokenHash, expiresAt) VALUES ('p@school.test', 'raw-token', '2099-01-01')"),
     /CHECK/,
   );
-  db.exec(`INSERT INTO PendingRegistration (email, passwordHash, tokenHash, expiresAt) VALUES ('p@school.test', '$2b$10$h', '${"c".repeat(64)}', '2099-01-01')`);
+  db.exec(`INSERT INTO PendingRegistration (email, tokenHash, expiresAt) VALUES ('p@school.test', '${"c".repeat(64)}', '2099-01-01')`);
+  const pendingCols = db.prepare("PRAGMA table_info(PendingRegistration)").all().map(c => c.name);
+  assert.equal(pendingCols.includes("passwordHash"), false);
 
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });

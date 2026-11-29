@@ -342,16 +342,14 @@ model TeacherAccount {
   @@index([userId])
 }
 
-// คำขอสมัครด้วยอีเมลที่รอการยืนยันด้วยลิงก์ใช้ครั้งเดียว (ไม่จองอีเมลใน UserAccount จนกว่าจะยืนยัน)
+// คำขอสมัครด้วยอีเมลที่รอการยืนยันด้วยลิงก์ใช้ครั้งเดียว (ไม่เก็บรหัสผ่านและไม่จองอีเมลใน UserAccount จนกว่าเจ้าของอีเมลจะยืนยันและตั้งรหัสผ่านเอง)
 model PendingRegistration {
-  id           Int       @id @default(autoincrement())
-  email        String
-  passwordHash String
-  displayName  String?
-  tokenHash    String    @unique
-  expiresAt    DateTime
-  consumedAt   DateTime?
-  createdAt    DateTime  @default(now())
+  id         Int       @id @default(autoincrement())
+  email      String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
 
   @@index([email, consumedAt])
   @@index([expiresAt])

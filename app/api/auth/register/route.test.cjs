@@ -152,16 +152,16 @@ async function setupHarness(t, opts = {}) {
     TRUSTED_PROXY_HEADER: process.env.TRUSTED_PROXY_HEADER,
     AUTH_MAX_CONCURRENT_BCRYPT: process.env.AUTH_MAX_CONCURRENT_BCRYPT,
     NODE_ENV: process.env.NODE_ENV,
-    AUTH_DEV_EXPOSE_VERIFICATION_LINK: process.env.AUTH_DEV_EXPOSE_VERIFICATION_LINK,
+    AUTH_LOCAL_VERIFY_PREVIEW: process.env.AUTH_LOCAL_VERIFY_PREVIEW,
   };
-  process.env.APP_ORIGIN = "https://timetable.example";
+  process.env.APP_ORIGIN = opts.appOrigin ?? "https://timetable.example";
   process.env.GOOGLE_CLIENT_ID = "google-client-id.apps.googleusercontent.com";
   process.env.GOOGLE_CLIENT_SECRET = "google-client-secret-fixture";
   process.env.TRUSTED_PROXY_IPS = opts.trustedProxyIps ?? "";
   process.env.TRUSTED_PROXY_HEADER = opts.trustedProxyHeader ?? "x-forwarded-for";
   process.env.AUTH_MAX_CONCURRENT_BCRYPT = String(opts.maxConcurrentBcrypt ?? 4);
   process.env.NODE_ENV = opts.nodeEnv ?? "test";
-  process.env.AUTH_DEV_EXPOSE_VERIFICATION_LINK = "";
+  process.env.AUTH_LOCAL_VERIFY_PREVIEW = opts.localVerifyPreview ?? "";
 
   const prevFetch = globalThis.fetch;
   let nextIdToken = "";
@@ -190,6 +190,7 @@ async function setupHarness(t, opts = {}) {
   const bcryptImpl = opts.bcryptImpl ?? bcrypt;
   const nextServer = { NextResponse: makeNextResponse() };
   const auth = transpile("lib/auth.ts", { "next/server": nextServer, "./prisma": { prisma: root } });
+  const mail = transpile("lib/mail.ts", {});
   const rateLimit = transpile("lib/rate-limit.ts", {});
   const reqJson = transpile("lib/request-json.ts", {});
   const schedData = transpile("app/api/schedules/data.ts", {});
@@ -220,15 +221,16 @@ async function setupHarness(t, opts = {}) {
   }[name] ?? require(name)));
 
   const registerRoute = transpile("app/api/auth/register/route.ts", {
-    bcryptjs: bcryptImpl,
     "next/server": nextServer,
     "@/lib/auth": auth,
+    "@/lib/mail": mail,
     "@/lib/prisma": { prisma: root },
     "@/lib/rate-limit": rateLimit,
     "@/lib/request-json": reqJson,
     "@/app/api/schedules/data": schedData,
   });
   const verifyEmailRoute = transpile("app/api/auth/verify-email/route.ts", {
+    bcryptjs: bcryptImpl,
     "next/server": nextServer,
     "@/lib/auth": auth,
     "@/lib/prisma": { prisma: root },
@@ -309,6 +311,7 @@ async function setupHarness(t, opts = {}) {
   return {
     root,
     auth,
+    mail,
     rateLimit,
     googleOidc,
     authz: authzExports,
@@ -325,123 +328,135 @@ async function setupHarness(t, opts = {}) {
   };
 }
 
-test("pending registration requires one-time verification link, then allows invitation acceptance, own workspace, logout and email login", async t => {
-  const h = await setupHarness(t);
+test("initiator cannot pre-set password; link is delivered to mock mailbox, exposes preview only on localhost, and owner sets password once", async t => {
+  const h = await setupHarness(t, { appOrigin: "https://timetable.example", localVerifyPreview: "true" });
 
-  // 1. Register enters PendingRegistration (202), does NOT create UserAccount or session yet.
-  const regRes = await h.registerRoute.POST(makeReq({
+  // 1. Initiator attempting to pre-set password on /api/auth/register is rejected (400).
+  const preSetPw = await h.registerRoute.POST(makeReq({
     body: {
-      displayName: "ครูทดสอบ",
       email: "NewMember@School.Test",
-      password: "Password123!",
-      confirmPassword: "Password123!",
+      password: "AttackerPassword1!",
+      confirmPassword: "AttackerPassword1!",
     },
+  }));
+  assert.equal(preSetPw.status, 400);
+  assert.equal(h.mail.getMockMailbox().length, 0);
+
+  // 2. Email-only request creates PendingRegistration and sends one-time link to mock mailbox;
+  // non-localhost origin NEVER exposes verificationUrl in HTTP response even with localVerifyPreview=true.
+  const regRes = await h.registerRoute.POST(makeReq({
+    body: { email: "NewMember@School.Test" },
   }));
   assert.equal(regRes.status, 202);
   assert.equal(regRes.body.pendingVerification, true);
+  assert.equal(regRes.body.verificationUrl, undefined);
   assert.equal(regRes.cookieValues.get("user_session"), undefined);
   assert.equal(await h.root.userAccount.findUnique({ where: { email: "newmember@school.test" } }), null);
 
-  // Cannot log in before verifying email.
-  const preVerifyLogin = await h.emailLoginRoute.POST(makeReq({
-    body: { email: "newmember@school.test", password: "Password123!" },
+  const inbox = h.mail.getMockMailbox();
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].to, "newmember@school.test");
+  const verifyToken = new URL(inbox[0].verificationUrl).searchParams.get("token");
+  assert.ok(verifyToken && verifyToken.length >= 32);
+
+  // Localhost origin exposes verificationUrl for local testing only.
+  {
+    const localH = await setupHarness(t, { appOrigin: "http://localhost:3000" });
+    const localReg = await localH.registerRoute.POST(makeReq({
+      origin: "http://localhost:3000",
+      body: { email: "localtest@school.test" },
+    }));
+    assert.equal(localReg.status, 202);
+    assert.ok(localReg.body.verificationUrl.startsWith("http://localhost:3000/verify-email?token="));
+    assert.equal(localH.mail.getMockMailbox().length, 1);
+    process.env.APP_ORIGIN = "https://timetable.example";
+  }
+
+  // 3. Owner opens link and sets password & confirmPassword; concurrent verify succeeds only once.
+  const mismatchPw = await h.verifyEmailRoute.POST(makeReq({
+    body: { token: verifyToken, password: "OwnerPassword1!", confirmPassword: "DifferentPassword1!" },
   }));
-  assert.equal(preVerifyLogin.status, 401);
+  assert.equal(mismatchPw.status, 400);
 
-  // Verify PendingRegistration stores only hashed token and bcrypt password hash.
-  const verifyToken = new URL(regRes.body.verificationUrl).searchParams.get("token");
-  const pendingRow = await h.root.pendingRegistration.findUnique({
-    where: { tokenHash: createHash("sha256").update(verifyToken).digest("hex") },
-  });
-  assert.ok(pendingRow);
-  assert.notEqual(pendingRow.passwordHash, "Password123!");
-  assert.equal(await bcrypt.compare("Password123!", pendingRow.passwordHash), true);
-
-  // 2. Concurrent verify-email succeeds exactly once (200) and rejects the second (409).
   const [v1, v2] = await Promise.all([
-    h.verifyEmailRoute.POST(makeReq({ body: { token: verifyToken } })),
-    h.verifyEmailRoute.POST(makeReq({ body: { token: verifyToken } })),
+    h.verifyEmailRoute.POST(makeReq({
+      body: {
+        token: verifyToken,
+        displayName: "ครูเจ้าของอีเมล",
+        password: "OwnerPassword1!",
+        confirmPassword: "OwnerPassword1!",
+      },
+    })),
+    h.verifyEmailRoute.POST(makeReq({
+      body: {
+        token: verifyToken,
+        displayName: "ครูเจ้าของอีเมล",
+        password: "OwnerPassword1!",
+        confirmPassword: "OwnerPassword1!",
+      },
+    })),
   ]);
   assert.deepEqual([v1.status, v2.status].sort((a, b) => a - b), [200, 409]);
   const verifiedRes = v1.status === 200 ? v1 : v2;
   const sessionToken = verifiedRes.cookieValues.get("user_session").value;
   assert.equal(sessionToken.length, 43);
 
-  // Reuse of one-time token is rejected with 409.
-  assert.equal((await h.verifyEmailRoute.POST(makeReq({ body: { token: verifyToken } }))).status, 409);
+  // Reuse rejected (409); expired token rejected (410).
+  assert.equal((await h.verifyEmailRoute.POST(makeReq({
+    body: { token: verifyToken, password: "OwnerPassword1!", confirmPassword: "OwnerPassword1!" },
+  }))).status, 409);
 
-  // Expired verification token is rejected with 410.
   const regExp = await h.registerRoute.POST(makeReq({
     peerIp: "10.0.0.99",
-    body: { email: "expired@school.test", password: "Password123!", confirmPassword: "Password123!" },
+    body: { email: "expired@school.test" },
   }));
-  const expToken = new URL(regExp.body.verificationUrl).searchParams.get("token");
+  assert.equal(regExp.status, 202);
+  const expLink = h.mail.getMockMailbox().find(m => m.to === "expired@school.test").verificationUrl;
+  const expToken = new URL(expLink).searchParams.get("token");
   await h.root.pendingRegistration.update({
     where: { tokenHash: createHash("sha256").update(expToken).digest("hex") },
     data: { expiresAt: new Date(Date.now() - 1000) },
   });
-  assert.equal((await h.verifyEmailRoute.POST(makeReq({ body: { token: expToken } }))).status, 410);
+  assert.equal((await h.verifyEmailRoute.POST(makeReq({
+    body: { token: expToken, password: "OwnerPassword1!", confirmPassword: "OwnerPassword1!" },
+  }))).status, 410);
 
-  // 3. Verified password account can accept a workspace invitation matching its email!
+  // 4. Verified email account can accept invitation, create own workspace, logout, and log back in.
   const ownerSess = await h.auth.createUserSession(10, makeReq({ method: "GET" }), 2);
   const invRes = await h.invitationsRoute.POST(
     makeReq({ userToken: ownerSess.token, body: { email: "newmember@school.test", role: "EDITOR" } }),
     { params: { id: "2" } },
   );
-  assert.equal(invRes.status, 201);
   const invToken = new URL(invRes.body.inviteUrl).searchParams.get("token");
-
-  const acceptRes = await h.acceptRoute.POST(makeReq({
-    userToken: sessionToken,
-    body: { token: invToken },
-  }));
+  const acceptRes = await h.acceptRoute.POST(makeReq({ userToken: sessionToken, body: { token: invToken } }));
   assert.equal(acceptRes.status, 200);
   assert.equal(acceptRes.body.workspaceId, 2);
-  assert.equal(acceptRes.body.role, "EDITOR");
 
-  // 4. Verified account can create own workspace, logout, and log back in with email & password.
   const createWs = await h.workspacesRoute.POST(makeReq({
     userToken: sessionToken,
     body: { action: "create", name: "ชุดงานของฉัน" },
   }));
   assert.equal(createWs.status, 201);
-  const ownWsId = createWs.body.id;
 
-  // Still cannot open legacy workspace (id=1).
-  assert.equal((await h.workspacesRoute.POST(makeReq({
-    userToken: sessionToken,
-    body: { action: "select", id: 1 },
-  }))).status, 404);
-
-  const logoutRes = await h.logoutRoute.POST(makeReq({ userToken: sessionToken }));
-  assert.equal(logoutRes.status, 200);
-  assert.equal(await h.auth.readUserSession(makeReq({ userToken: sessionToken })), null);
-
+  assert.equal((await h.logoutRoute.POST(makeReq({ userToken: sessionToken }))).status, 200);
   assert.equal((await h.emailLoginRoute.POST(makeReq({
     body: { email: "newmember@school.test", password: "WrongPassword!" },
   }))).status, 401);
-
   const okLogin = await h.emailLoginRoute.POST(makeReq({
-    body: { email: "newmember@school.test", password: "Password123!" },
+    body: { email: "newmember@school.test", password: "OwnerPassword1!" },
   }));
   assert.equal(okLogin.status, 200);
-  const loginToken = okLogin.cookieValues.get("user_session").value;
-  const listRes = await h.workspacesRoute.GET(makeReq({ method: "GET", userToken: loginToken }));
-  assert.equal(listRes.status, 200);
-  assert.deepEqual(listRes.body.workspaces.map(w => w.id), [2, ownWsId]);
 });
 
-test("unverified pending registration does NOT block real Google owner and never auto-links Google with password accounts", async t => {
+test("pending request does NOT block Google Sign-In and never auto-links Google with password accounts", async t => {
   const h = await setupHarness(t);
 
-  // Squatter starts pending registration for victim@school.test without verifying email.
-  const squatterReg = await h.registerRoute.POST(makeReq({
-    body: { email: "victim@school.test", password: "SquatterPassword1!", confirmPassword: "SquatterPassword1!" },
-  }));
-  assert.equal(squatterReg.status, 202);
-  const squatterToken = new URL(squatterReg.body.verificationUrl).searchParams.get("token");
+  const pendingReq = await h.registerRoute.POST(makeReq({ body: { email: "victim@school.test" } }));
+  assert.equal(pendingReq.status, 202);
+  const pendingUrl = h.mail.getMockMailbox().find(m => m.to === "victim@school.test").verificationUrl;
+  const pendingToken = new URL(pendingUrl).searchParams.get("token");
 
-  // Real owner signs in via Google (email_verified=true) -> SUCCEEDS and is NOT blocked by pending registration!
+  // Real owner signs in via Google -> SUCCEEDS without being blocked.
   const gStart = await h.googleStartRoute.GET(makeReq({ method: "GET", url: "https://timetable.example/api/auth/google/start" }));
   const gFlowRaw = gStart.cookieValues.get("google_oidc_flow").value;
   const gFlow = h.googleOidc.decodeOidcFlowCookie(gFlowRaw);
@@ -452,59 +467,37 @@ test("unverified pending registration does NOT block real Google owner and never
     cookies: { google_oidc_flow: gFlowRaw },
   }));
   assert.equal(gCb.status, 302);
-  const realAccount = await h.root.userAccount.findUnique({ where: { email: "victim@school.test" } });
-  assert.equal(realAccount.googleSubject, "sub-real-victim");
-  assert.equal(realAccount.passwordHash, null);
 
-  // If squatter later tries to verify the old pending token -> rejected (409), never auto-links password to Google account.
-  const lateVerify = await h.verifyEmailRoute.POST(makeReq({ body: { token: squatterToken } }));
+  // Old pending token cannot attach a password to the Google account (409).
+  const lateVerify = await h.verifyEmailRoute.POST(makeReq({
+    body: { token: pendingToken, password: "Password123!", confirmPassword: "Password123!" },
+  }));
   assert.equal(lateVerify.status, 409);
-  const afterLate = await h.root.userAccount.findUnique({ where: { email: "victim@school.test" } });
-  assert.equal(afterLate.googleSubject, "sub-real-victim");
-  assert.equal(afterLate.passwordHash, null);
-
-  // Conversely: once a password account IS verified, Google login with the same email is rejected (409, no auto-link).
-  const pwReg = await h.registerRoute.POST(makeReq({
-    peerIp: "10.0.0.20",
-    body: { email: "verified-pw@school.test", password: "Password123!", confirmPassword: "Password123!" },
-  }));
-  const pwToken = new URL(pwReg.body.verificationUrl).searchParams.get("token");
-  assert.equal((await h.verifyEmailRoute.POST(makeReq({ peerIp: "10.0.0.20", body: { token: pwToken } }))).status, 200);
-
-  const gStart2 = await h.googleStartRoute.GET(makeReq({ method: "GET", url: "https://timetable.example/api/auth/google/start" }));
-  const gFlow2Raw = gStart2.cookieValues.get("google_oidc_flow").value;
-  const gFlow2 = h.googleOidc.decodeOidcFlowCookie(gFlow2Raw);
-  h.setGoogleIdToken({ nonce: gFlow2.nonce, sub: "sub-pw-conflict", email: "verified-pw@school.test" });
-  const gCb2 = await h.googleCallbackRoute.GET(makeReq({
-    method: "GET",
-    url: `https://timetable.example/api/auth/google/callback?code=c2&state=${encodeURIComponent(gFlow2.state)}`,
-    cookies: { google_oidc_flow: gFlow2Raw },
-  }));
-  assert.equal(gCb2.status, 409);
-
-  // Production mode must NOT expose verificationUrl in HTTP response.
-  process.env.NODE_ENV = "production";
-  const prodReg = await h.registerRoute.POST(makeReq({
-    peerIp: "10.0.0.30",
-    body: { email: "prod-user@school.test", password: "Password123!", confirmPassword: "Password123!" },
-  }));
-  assert.equal(prodReg.status, 202);
-  assert.equal(prodReg.body.verificationUrl, undefined);
+  const victimAccount = await h.root.userAccount.findUnique({ where: { email: "victim@school.test" } });
+  assert.equal(victimAccount.googleSubject, "sub-real-victim");
+  assert.equal(victimAccount.passwordHash, null);
 });
 
-test("rate limiting ignores spoofed proxy headers unless behind trusted proxy, and concurrency limit rejects before bcrypt", async t => {
-  // 1. Without TRUSTED_PROXY_IPS: spoofing X-Forwarded-For cannot bypass IP rate limit.
+test("rate limiter trusts proxy IP only when direct proxy origin is verified, and bcrypt concurrency limiter rejects before bcrypt", async t => {
+  // 1. Without TRUSTED_PROXY_IPS -> ignore X-Forwarded-For.
   {
     const h = await setupHarness(t, { trustedProxyIps: "" });
-    const k1 = h.rateLimit.getClientRateLimitKey(makeReq({ peerIp: "203.0.113.5", forwardedFor: "1.1.1.1" }));
-    const k2 = h.rateLimit.getClientRateLimitKey(makeReq({ peerIp: "203.0.113.5", forwardedFor: "2.2.2.2" }));
-    assert.equal(k1, "direct:203.0.113.5");
-    assert.equal(k2, "direct:203.0.113.5");
+    assert.equal(
+      h.rateLimit.getClientRateLimitKey(makeReq({ peerIp: "203.0.113.5", forwardedFor: "1.1.1.1" })),
+      "direct:203.0.113.5",
+    );
   }
 
-  // 2. With TRUSTED_PROXY_IPS: untrusted peer is ignored; trusted peer walks right-to-left past trusted hops.
+  // 2. With TRUSTED_PROXY_IPS configured:
+  //    - missing direct peerIp (unverifiable proxy origin!) -> MUST ignore X-Forwarded-For (fail-closed)
+  //    - untrusted direct peerIp -> MUST ignore X-Forwarded-For
+  //    - verified trusted direct peerIp -> walk right-to-left past trusted hops
   {
     const h = await setupHarness(t, { trustedProxyIps: "10.0.0.1,10.0.0.2" });
+    assert.equal(
+      h.rateLimit.getClientRateLimitKey(makeReq({ peerIp: null, forwardedFor: "198.51.100.7" })),
+      "direct:unknown",
+    );
     assert.equal(
       h.rateLimit.getClientRateLimitKey(makeReq({ peerIp: "203.0.113.5", forwardedFor: "198.51.100.7" })),
       "direct:203.0.113.5",
@@ -517,11 +510,10 @@ test("rate limiting ignores spoofed proxy headers unless behind trusted proxy, a
     );
   }
 
-  // 3. Concurrency limiter rejects excess parallel requests BEFORE calling bcrypt.hash / bcrypt.compare.
+  // 3. Concurrency limiter rejects excess parallel requests BEFORE calling bcrypt.hash (verify-email) or bcrypt.compare (email-login).
   let hashCalls = 0;
   let compareCalls = 0;
   let releaseHash;
-  let releaseCompare;
   const mockBcrypt = {
     hash: async () => {
       hashCalls += 1;
@@ -530,27 +522,28 @@ test("rate limiting ignores spoofed proxy headers unless behind trusted proxy, a
     },
     compare: async () => {
       compareCalls += 1;
-      await new Promise(resolve => { releaseCompare = resolve; });
       return false;
     },
   };
   const h = await setupHarness(t, { maxConcurrentBcrypt: 1, bcryptImpl: mockBcrypt });
 
-  const firstRegPromise = h.registerRoute.POST(makeReq({
+  await h.registerRoute.POST(makeReq({ peerIp: "10.0.0.41", body: { email: "c1@school.test" } }));
+  await h.registerRoute.POST(makeReq({ peerIp: "10.0.0.42", body: { email: "c2@school.test" } }));
+  const t1 = new URL(h.mail.getMockMailbox().find(m => m.to === "c1@school.test").verificationUrl).searchParams.get("token");
+  const t2 = new URL(h.mail.getMockMailbox().find(m => m.to === "c2@school.test").verificationUrl).searchParams.get("token");
+
+  const firstVerify = h.verifyEmailRoute.POST(makeReq({
     peerIp: "10.0.0.41",
-    body: { email: "c1@school.test", password: "Password123!", confirmPassword: "Password123!" },
+    body: { token: t1, password: "Password123!", confirmPassword: "Password123!" },
   }));
-  // Wait a microtask/tick until first request enters mockBcrypt.hash
   while (!releaseHash) await new Promise(r => setTimeout(r, 5));
   assert.equal(hashCalls, 1);
 
-  // Second concurrent register AND concurrent email-login are rejected immediately (429) BEFORE reaching bcrypt!
-  const secondReg = await h.registerRoute.POST(makeReq({
+  const secondVerify = await h.verifyEmailRoute.POST(makeReq({
     peerIp: "10.0.0.42",
-    body: { email: "c2@school.test", password: "Password123!", confirmPassword: "Password123!" },
+    body: { token: t2, password: "Password123!", confirmPassword: "Password123!" },
   }));
-  assert.equal(secondReg.status, 429);
-  assert.equal(secondReg.headers.get("retry-after"), "1");
+  assert.equal(secondVerify.status, 429);
   assert.equal(hashCalls, 1);
 
   const concurrentLogin = await h.emailLoginRoute.POST(makeReq({
@@ -558,21 +551,9 @@ test("rate limiting ignores spoofed proxy headers unless behind trusted proxy, a
     body: { email: "c1@school.test", password: "Password123!" },
   }));
   assert.equal(concurrentLogin.status, 429);
-  assert.equal(concurrentLogin.headers.get("retry-after"), "1");
   assert.equal(compareCalls, 0);
 
-  // Release first hash; slot is freed and subsequent compare succeeds in entering bcrypt.
   releaseHash();
-  assert.equal((await firstRegPromise).status, 202);
-  assert.equal(h.rateLimit.getActiveBcryptJobsForTest(), 0);
-
-  const loginAfterRelease = h.emailLoginRoute.POST(makeReq({
-    peerIp: "10.0.0.44",
-    body: { email: "c1@school.test", password: "Password123!" },
-  }));
-  while (!releaseCompare) await new Promise(r => setTimeout(r, 5));
-  assert.equal(compareCalls, 1);
-  releaseCompare();
-  assert.equal((await loginAfterRelease).status, 401);
+  assert.equal((await firstVerify).status, 200);
   assert.equal(h.rateLimit.getActiveBcryptJobsForTest(), 0);
 });

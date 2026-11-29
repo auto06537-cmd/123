@@ -18,17 +18,10 @@ export default function RegisterPageClient({
     if (pending) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
-    const displayName = String(formData.get("displayName") ?? "");
-    const email = String(formData.get("email") ?? "");
-    const password = String(formData.get("password") ?? "");
-    const confirmPassword = String(formData.get("confirmPassword") ?? "");
+    const email = String(formData.get("email") ?? "").trim();
 
-    if (password.length < 8) {
-      setStatus({ ok: false, message: "รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร" });
-      return;
-    }
-    if (password !== confirmPassword) {
-      setStatus({ ok: false, message: "รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน" });
+    if (!email) {
+      setStatus({ ok: false, message: "กรุณากรอกอีเมลให้ถูกต้อง" });
       return;
     }
 
@@ -38,28 +31,23 @@ export default function RegisterPageClient({
       const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, email, password, confirmPassword }),
+        body: JSON.stringify({ email }),
       });
       const result = await response.json();
       if (response.ok && result.ok === true) {
         form.reset();
-        if (result.pendingVerification) {
-          setStatus({
-            ok: true,
-            message:
-              typeof result.message === "string"
-                ? result.message
-                : "บันทึกคำขอสมัครแล้ว กรุณายืนยันอีเมลผ่านลิงก์ใช้ครั้งเดียวก่อนเข้าใช้งาน",
-            verificationUrl: typeof result.verificationUrl === "string" ? result.verificationUrl : undefined,
-          });
-        } else {
-          setStatus({ ok: true, message: "สมัครบัญชีสำเร็จ กำลังพาไปยังหน้าชุดงาน…" });
-          window.location.replace(typeof result.redirectTo === "string" ? result.redirectTo : "/workspaces");
-        }
+        setStatus({
+          ok: true,
+          message:
+            typeof result.message === "string"
+              ? result.message
+              : "ส่งลิงก์ยืนยันไปยังอีเมลแล้ว กรุณาเปิดลิงก์เพื่อตั้งรหัสผ่านและเปิดใช้งานบัญชี",
+          verificationUrl: typeof result.verificationUrl === "string" ? result.verificationUrl : undefined,
+        });
       } else {
         setStatus({
           ok: false,
-          message: typeof result.error === "string" ? result.error : "ไม่สามารถสมัครบัญชีได้ในขณะนี้",
+          message: typeof result.error === "string" ? result.error : "ไม่สามารถส่งคำขอสมัครบัญชีได้ในขณะนี้",
         });
       }
     } catch {
@@ -92,7 +80,7 @@ export default function RegisterPageClient({
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
             <p className="font-medium">การสมัครด้วย Google ยังไม่พร้อมใช้งานในสภาพแวดล้อมนี้</p>
             <p className="mt-1 text-amber-800">
-              ผู้ดูแลระบบต้องตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET ก่อน คุณยังสามารถสมัครด้วยอีเมลและรหัสผ่านด้านล่างได้ตามปกติ
+              ผู้ดูแลระบบต้องตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET ก่อน คุณยังสามารถสมัครด้วยอีเมลด้านล่างได้ตามปกติ
             </p>
           </div>
         )}
@@ -100,26 +88,11 @@ export default function RegisterPageClient({
 
       <div className="my-5 flex items-center gap-3 text-xs text-gray-400">
         <span className="h-px flex-1 bg-gray-200" />
-        <span>หรือสมัครด้วยอีเมลและรหัสผ่าน</span>
+        <span>หรือสมัครด้วยอีเมล</span>
         <span className="h-px flex-1 bg-gray-200" />
       </div>
 
       <form method="post" onSubmit={submit} className="space-y-4" aria-busy={pending}>
-        <div>
-          <label htmlFor="displayName" className="block text-sm font-medium text-gray-700">
-            ชื่อที่แสดง <span className="text-xs font-normal text-gray-400">(ไม่บังคับ)</span>
-          </label>
-          <input
-            id="displayName"
-            name="displayName"
-            type="text"
-            autoComplete="name"
-            maxLength={100}
-            disabled={pending}
-            placeholder="เช่น อ.สมชาย"
-            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
-          />
-        </div>
         <div>
           <label htmlFor="email" className="block text-sm font-medium text-gray-700">อีเมล</label>
           <input
@@ -133,43 +106,16 @@ export default function RegisterPageClient({
             placeholder="name@school.ac.th"
             className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
           />
-        </div>
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium text-gray-700">รหัสผ่าน</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            maxLength={72}
-            disabled={pending}
-            placeholder="อย่างน้อย 8 ตัวอักษร"
-            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
-          />
-        </div>
-        <div>
-          <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-700">ยืนยันรหัสผ่าน</label>
-          <input
-            id="confirmPassword"
-            name="confirmPassword"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            maxLength={72}
-            disabled={pending}
-            placeholder="กรอกรหัสผ่านอีกครั้ง"
-            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-gray-50"
-          />
+          <p className="mt-1 text-xs text-gray-500">
+            ระบบจะส่งลิงก์ยืนยันแบบใช้ครั้งเดียวไปยังอีเมลนี้ เพื่อให้เจ้าของอีเมลตั้งรหัสผ่านเอง
+          </p>
         </div>
         <button
           type="submit"
           disabled={pending}
           className="w-full rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
         >
-          {pending ? "กำลังสมัครบัญชี…" : "สมัครบัญชีด้วยอีเมล"}
+          {pending ? "กำลังส่งลิงก์ยืนยัน…" : "ส่งลิงก์ยืนยันอีเมล"}
         </button>
         {status && (
           <div className="space-y-2">
@@ -178,9 +124,9 @@ export default function RegisterPageClient({
             </p>
             {status.verificationUrl && (
               <p className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
-                โหมดทดสอบภายในเครื่อง:{" "}
+                ลิงก์ทดสอบสำหรับ localhost เท่านั้น:{" "}
                 <a href={status.verificationUrl} className="font-medium underline">
-                  เปิดลิงก์ยืนยันอีเมล
+                  เปิดลิงก์ยืนยันและตั้งรหัสผ่าน
                 </a>
               </p>
             )}

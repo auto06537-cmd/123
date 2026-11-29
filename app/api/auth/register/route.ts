@@ -1,15 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { getAppOrigin } from "@/lib/auth";
+import { sendRegistrationVerificationEmail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
-import {
-  BcryptConcurrencyLimitError,
-  checkRateLimit,
-  getClientRateLimitKey,
-  recordRateLimitAttempt,
-  withBcryptConcurrencyLimit,
-} from "@/lib/rate-limit";
+import { checkRateLimit, getClientRateLimitKey, recordRateLimitAttempt } from "@/lib/rate-limit";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject } from "@/app/api/schedules/data";
 
@@ -19,8 +13,6 @@ const REGISTER_WINDOW_MS = 15 * 60 * 1000;
 const REGISTER_MAX_PER_IP = 10;
 const REGISTER_MAX_PER_EMAIL = 5;
 const VERIFICATION_TTL_MS = 30 * 60 * 1000;
-const MIN_PASSWORD_LENGTH = 8;
-const MAX_PASSWORD_BYTES = 72;
 
 function reply(body: object, status: number, extraHeaders?: Record<string, string>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...extraHeaders } });
@@ -37,8 +29,11 @@ function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function shouldExposeDevVerificationLink() {
-  return process.env.NODE_ENV !== "production" || process.env.AUTH_DEV_EXPOSE_VERIFICATION_LINK === "true";
+// Restrict test verification link exposure strictly to loopback/localhost origins.
+function shouldExposeLocalhostVerificationLink(origin: URL): boolean {
+  const isLocalhost = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+  if (!isLocalhost) return false;
+  return process.env.NODE_ENV !== "production" || process.env.AUTH_LOCAL_VERIFY_PREVIEW === "true";
 }
 
 export async function POST(req: NextRequest) {
@@ -70,41 +65,21 @@ export async function POST(req: NextRequest) {
   }
 
   if (!isObject(body)) {
-    return reply({ error: "กรุณากรอกข้อมูลสมัครสมาชิกให้ถูกต้อง" }, 400);
+    return reply({ error: "กรุณากรอกอีเมลให้ถูกต้อง" }, 400);
+  }
+
+  // Initiator must NOT be able to pre-set a password on behalf of the email owner.
+  if ("password" in body || "confirmPassword" in body) {
+    return reply(
+      { error: "ไม่สามารถกำหนดรหัสผ่านในขั้นขอสมัครได้ กรุณากรอกอีเมลเพื่อรับลิงก์แล้วตั้งรหัสผ่านจากลิงก์ยืนยัน" },
+      400,
+    );
   }
 
   const email = normalizeEmail(body.email);
   if (!email) {
     return reply({ error: "กรุณากรอกอีเมลให้ถูกต้อง" }, 400);
   }
-
-  const password = body.password;
-  const confirmPassword = body.confirmPassword;
-  if (
-    typeof password !== "string" ||
-    typeof confirmPassword !== "string" ||
-    password.includes("\0") ||
-    confirmPassword.includes("\0")
-  ) {
-    return reply({ error: "รูปแบบรหัสผ่านไม่ถูกต้อง" }, 400);
-  }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    return reply({ error: `รหัสผ่านต้องมีความยาวอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร` }, 400);
-  }
-  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
-    return reply({ error: `รหัสผ่านต้องไม่เกิน ${MAX_PASSWORD_BYTES} ไบต์` }, 400);
-  }
-  if (password !== confirmPassword) {
-    return reply({ error: "รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน" }, 400);
-  }
-
-  const rawDisplayName = body.displayName;
-  if (rawDisplayName !== undefined && rawDisplayName !== null && typeof rawDisplayName !== "string") {
-    return reply({ error: "ชื่อที่แสดงไม่ถูกต้อง" }, 400);
-  }
-  const displayName = typeof rawDisplayName === "string" && rawDisplayName.trim()
-    ? rawDisplayName.trim().slice(0, 100)
-    : null;
 
   const emailLimit = checkRateLimit("register:email", email, {
     maxAttempts: REGISTER_MAX_PER_EMAIL,
@@ -137,8 +112,6 @@ export async function POST(req: NextRequest) {
       return reply({ error: "อีเมลนี้ถูกใช้งานแล้ว กรุณาเข้าสู่ระบบด้วยวิธีเดิมหรือใช้อีเมลอื่น" }, 409);
     }
 
-    const passwordHash = await withBcryptConcurrencyLimit(() => bcrypt.hash(password, 10));
-
     const token = randomBytes(32).toString("base64url");
     const tokenHash = hashToken(token);
     const now = new Date();
@@ -153,8 +126,6 @@ export async function POST(req: NextRequest) {
       await tx.pendingRegistration.create({
         data: {
           email,
-          passwordHash,
-          displayName,
           tokenHash,
           expiresAt,
         },
@@ -162,24 +133,24 @@ export async function POST(req: NextRequest) {
     });
 
     const verificationUrl = `${origin.origin}/verify-email?token=${encodeURIComponent(token)}`;
+    const expiresInMinutes = Math.floor(VERIFICATION_TTL_MS / 60000);
+    await sendRegistrationVerificationEmail({
+      to: email,
+      verificationUrl,
+      expiresInMinutes,
+    });
+
     return reply(
       {
         ok: true,
         pendingVerification: true,
-        expiresInMinutes: Math.floor(VERIFICATION_TTL_MS / 60000),
-        message: "บันทึกคำขอสมัครแล้ว กรุณายืนยันอีเมลผ่านลิงก์ใช้ครั้งเดียวก่อนเข้าใช้งาน",
-        ...(shouldExposeDevVerificationLink() ? { verificationUrl } : {}),
+        expiresInMinutes,
+        message: "ส่งลิงก์ยืนยันไปยังอีเมลแล้ว กรุณาเปิดลิงก์เพื่อตั้งรหัสผ่านและเปิดใช้งานบัญชีภายใน 30 นาที",
+        ...(shouldExposeLocalhostVerificationLink(origin) ? { verificationUrl } : {}),
       },
       202,
     );
-  } catch (error) {
-    if (error instanceof BcryptConcurrencyLimitError) {
-      return reply(
-        { error: "ระบบกำลังประมวลผลคำขอจำนวนมาก กรุณาลองใหม่อีกครั้งในอีกสักครู่" },
-        429,
-        { "Retry-After": "1" },
-      );
-    }
-    return reply({ error: "ไม่สามารถสมัครบัญชีได้ในขณะนี้ กรุณาลองใหม่" }, 500);
+  } catch {
+    return reply({ error: "ไม่สามารถส่งคำขอสมัครบัญชีได้ในขณะนี้ กรุณาลองใหม่" }, 500);
   }
 }

@@ -168,4 +168,21 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
   - `withBcryptConcurrencyLimit` จำกัดจำนวนคำขอพร้อมกันก่อนเรียก `bcrypt.hash` และ `bcrypt.compare` (`AUTH_MAX_CONCURRENT_BCRYPT`, default 4) หากเต็มโควตาปฏิเสธทันทีด้วย HTTP `429` (`Retry-After: 1`) โดยไม่เรียก `bcrypt`
 - **ผลทดสอบล่าสุด:** `prisma migrate deploy` บนฐาน SQLite สำเนาผ่าน (`PRAGMA foreign_key_check` คืน `[]`), `npm run check` ผ่าน **129/129** เทสต์ (0 fail), และ `npm run build` ผ่านสมบูรณ์ (เพิ่ม `/verify-email` และ `/api/auth/verify-email`)
 
+### ปรับปรุงรอบยืนยันอีเมลก่อนตั้งรหัสผ่าน (Email-First Verification) + กล่องเมลจำลอง + ทดสอบ Chrome จริง
+- **ผู้เริ่มคำขอสมัครตั้งรหัสผ่านแทนเจ้าของอีเมลไม่ได้:**
+  - เอาคอลัมน์ `passwordHash` ออกจาก `PendingRegistration` (`prisma/schema.prisma`, `prisma/migrations/20261130_email_password_registration/migration.sql`)
+  - หน้า `/register` (`components/RegisterPageClient.tsx`) และ `POST /api/auth/register` รับเฉพาะอีเมลและปฏิเสธหากส่ง `password`/`confirmPassword` เข้ามา (HTTP 400)
+  - เจ้าของอีเมลเปิดลิงก์ใช้ครั้งเดียวที่หน้า `/verify-email?token=...` (`components/VerifyEmailClient.tsx`, `POST /api/auth/verify-email`) เพื่อตั้งรหัสผ่านและยืนยันรหัสผ่านด้วยตนเอง พร้อมจำกัดคำขอพร้อมกันก่อนเรียก `bcrypt.hash` (`429`)
+- **กล่องเมลจำลองและข้อจำกัดลิงก์ทดสอบเฉพาะ `localhost`:**
+  - เพิ่ม `lib/mail.ts` (`sendRegistrationVerificationEmail`, `getMockMailbox`, `clearMockMailbox`, `setMailTransport`) สำหรับทดสอบการส่งลิงก์ผ่านกล่องเมลจำลองโดยไม่พิมพ์โทเคนลง log
+  - `POST /api/auth/register` จำกัดการส่งคืนลิงก์ทดสอบ (`verificationUrl`) ไว้เฉพาะ origin ที่เป็น loopback (`localhost` / `127.0.0.1` / `[::1]`) เท่านั้น โดเมนอื่นไม่คืนลิงก์ใน HTTP response
+- **ยืนยันต้นทางพร็อกซีแบบ Fail-Closed (`lib/rate-limit.ts`):**
+  - `getClientRateLimitKey` เชื่อหัว `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` เฉพาะเมื่อยืนยัน direct peer IP (`req.ip`) ได้ว่าอยู่ใน `TRUSTED_PROXY_IPS` เท่านั้น หากไม่มี `req.ip` หรือไม่อยู่ในรายการจะเพิกเฉยต่อหัวพร็อกซีทั้งหมด
+- **ผลทดสอบจริงรอบนี้:**
+  - `prisma migrate deploy` บน SQLite จำลอง: ผ่าน (`PendingRegistration` ไม่มี `passwordHash`, `PRAGMA foreign_key_check` คืน `[]`)
+  - `npm run check`: ผ่าน **129/129** เทสต์ (0 fail)
+  - `npm run build`: ผ่านสมบูรณ์
+  - **ทดสอบผ่าน Google Chrome จริง (`chrome.exe` headless via CDP) กับ `next start -p 3102` (ฐานจำลอง):** ผ่านครบ 7 ขั้น (`/register` มีเฉพาะช่องอีเมลไม่มีช่องรหัสผ่าน + แจ้งสถานะ OAuth -> ขอรับลิงก์บน localhost -> เปิด `/verify-email` ทดสอบรหัสไม่ตรงแล้วตั้งรหัสผ่านจริง -> พาเข้า `/workspaces` สร้างชุดของตนเองโดยไม่เห็นชุดคนอื่น -> ลองใช้ลิงก์เดิมซ้ำถูกปฏิเสธ -> ออกจากระบบและเข้ากลับด้วยอีเมล/รหัสผ่านหลังทดสอบรหัสผิด -> Admin เดิมเข้าสู่ระบบได้ตามปกติ; หมายเหตุ: เครื่องมือ `webview_browser` ของ Antigravity ยังคงคืน `OP_TIMEOUT` จึงใช้ Chrome จริงบนเครื่องทดสอบแทน)
+
+
 

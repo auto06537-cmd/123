@@ -54,25 +54,20 @@ function getTrustedProxyHeader(): string {
   return ALLOWED_PROXY_HEADERS.has(configured) ? configured : "x-forwarded-for";
 }
 
-// Extracts client IP only from a configured trusted reverse proxy.
-// When TRUSTED_PROXY_IPS is not configured (or direct peer is untrusted), client-supplied proxy headers are ignored.
+// Extracts client IP only when the direct transport peer IP is verified to be in TRUSTED_PROXY_IPS.
+// When TRUSTED_PROXY_IPS is empty, or direct peer IP is missing/untrusted, forwarded headers are never trusted.
 export function getClientRateLimitKey(req: RateLimitRequest): string {
   const directIp = normalizeIp(req.ip);
   const trustedProxies = getTrustedProxySet();
 
-  if (trustedProxies.size === 0) {
+  if (trustedProxies.size === 0 || !directIp || !trustedProxies.has(directIp)) {
     return directIp ? `direct:${directIp}` : "direct:unknown";
-  }
-
-  // If the runtime reports a direct peer IP, it MUST be a trusted proxy before inspecting forwarded headers.
-  if (directIp && !trustedProxies.has(directIp)) {
-    return `direct:${directIp}`;
   }
 
   const headerName = getTrustedProxyHeader();
   const headerVal = req.headers.get(headerName);
   if (!headerVal) {
-    return directIp ? `direct:${directIp}` : "direct:unknown";
+    return `direct:${directIp}`;
   }
 
   if (headerName === "x-forwarded-for") {
@@ -81,7 +76,7 @@ export function getClientRateLimitKey(req: RateLimitRequest): string {
       .map(part => normalizeIp(part))
       .filter((ip): ip is string => ip !== null);
     if (hops.length === 0) {
-      return directIp ? `direct:${directIp}` : "direct:unknown";
+      return `direct:${directIp}`;
     }
     // Walk right-to-left, skipping trusted proxy hops, so a client cannot spoof the leftmost entry.
     for (let i = hops.length - 1; i >= 0; i--) {
@@ -92,10 +87,6 @@ export function getClientRateLimitKey(req: RateLimitRequest): string {
     return `proxy:${hops[0]}`;
   }
 
-  // Single-IP headers (cf-connecting-ip / x-real-ip) require a verified trusted direct peer IP.
-  if (!directIp) {
-    return "direct:unknown";
-  }
   const forwardedIp = normalizeIp(headerVal);
   return forwardedIp ? `proxy:${forwardedIp}` : `direct:${directIp}`;
 }
