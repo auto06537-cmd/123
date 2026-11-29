@@ -35,9 +35,14 @@ export default function PrintPage() {
   }, []);
 
   useEffect(() => {
+    setData(null);
     if (!selectedId) return;
-    fetch(`/api/print-data?classGroupId=${selectedId}`)
-      .then(r => r.json()).then(setData);
+    const controller = new AbortController();
+    fetch(`/api/print-data?classGroupId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch(() => { if (!controller.signal.aborted) setData(null); });
+    return () => controller.abort();
   }, [selectedId]);
 
   const getCell = (day: number, periodId: number) =>
@@ -46,7 +51,19 @@ export default function PrintPage() {
   const teachPeriods = data?.periods.filter(p => !p.isLunch) ?? [];
   const lunchPeriod = data?.periods.find(p => p.isLunch);
 
-  const doPrint = () => window.print();
+  const matchesGroup = data?.classGroup && String(data.classGroup.id) === selectedId;
+  const doPrint = () => { if (matchesGroup) window.print(); };
+  const [exportError, setExportError] = useState("");
+  async function exportExcel() {
+    if (!data || !matchesGroup) return;
+    setExportError("");
+    try {
+      const [xlsx, { scheduleWorkbook }] = await Promise.all([import("xlsx"), import("@/lib/excel-schedule-export")]);
+      xlsx.writeFile(scheduleWorkbook(data.classGroup.name, data.schedules, data.periods), `ตารางเรียน-${data.classGroup.id}.xlsx`);
+    } catch {
+      setExportError("ดาวน์โหลด Excel ไม่สำเร็จ กรุณาลองใหม่");
+    }
+  }
 
   return (
     <div>
@@ -55,7 +72,7 @@ export default function PrintPage() {
         <div>
           <label className="text-xs text-gray-500 block mb-1">ห้องนักเรียน</label>
           <select className="border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            value={selectedId} onChange={e => setSelectedId(e.target.value)}>
+            value={selectedId} onChange={e => { setSelectedId(e.target.value); setData(null); setExportError(""); }}>
             <option value="">เลือกห้อง</option>
             {[1,2,3].map(y => (
               <optgroup key={y} label={`ปวช.${y}`}>
@@ -86,10 +103,15 @@ export default function PrintPage() {
           <input className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-48"
             placeholder="ไม่บังคับ" value={advisorName} onChange={e => setAdvisorName(e.target.value)} />
         </div>
-        <button onClick={doPrint} disabled={!data}
+        <button onClick={doPrint} disabled={!matchesGroup}
           className="px-6 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
           🖨️ พิมพ์ / บันทึก PDF
         </button>
+        <button type="button" onClick={exportExcel} disabled={!matchesGroup}
+          className="rounded-lg bg-emerald-700 px-6 py-2 text-sm text-white disabled:opacity-40">
+          ดาวน์โหลด Excel
+        </button>
+        {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
       </div>
 
       {!data && (

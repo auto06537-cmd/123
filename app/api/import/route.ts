@@ -1,143 +1,67 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { denyUnlessAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { isImportType, maxImportBytes, parseImportRows, type ImportChange } from "@/lib/excel-import-contract";
+import { applyImport, inspectImport } from "@/lib/excel-import-data";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
+
+function json(body: object, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+class StaleImport extends Error {}
 
 export async function POST(req: NextRequest) {
   const denied = await denyUnlessAdmin(req);
   if (denied) return denied;
-
-  let body: unknown;
   try {
-    body = await readJsonBody(req, 5 * 1024 * 1024);
+    const body = await readJsonBody(req, maxImportBytes);
+    if (typeof body !== "object" || body === null || !("type" in body) ||
+        !isImportType(body.type) || !("mode" in body) || !("headers" in body) || !("rows" in body) ||
+        (body.mode !== "preview" && body.mode !== "confirm")) {
+      return json({ error: "กรุณาตรวจข้อมูลก่อนยืนยันการนำเข้า" }, 400);
+    }
+    const { type, mode, headers, rows } = body;
+    const sheet = "sheet" in body && typeof body.sheet === "string" ? body.sheet.trim() : "";
+    if (!sheet || sheet.length > 31) return json({ error: "ชื่อชีตไม่ถูกต้อง" }, 400);
+    const parsed = parseImportRows(type, headers, rows);
+    if (!parsed) return json({ error: "รูปแบบข้อมูลหรือจำนวนแถวไม่ถูกต้อง" }, 400);
+    if (parsed.issues.length) return json({ issues: parsed.issues, changes: [] }, mode === "confirm" ? 422 : 200);
+
+    const session = req.cookies.get("admin_session")?.value;
+    if (!session) return json({ error: "กรุณาเข้าสู่ระบบอีกครั้ง" }, 401);
+    const tokenFor = (changes: ImportChange[], subjectIds: Map<string, number>) => {
+      const referenced = [...new Set(changes.flatMap(change => (change.after.subjectCodes ?? "").split(",").filter(Boolean)))].sort();
+      return createHmac("sha256", session).update(JSON.stringify({
+        type, sheet, changes, references: referenced.map(code => [code, subjectIds.get(code)]),
+      })).digest("hex");
+    };
+
+    if (mode === "preview") {
+      const { changes, issues, subjectIds } = await inspectImport(prisma, type, parsed.rows);
+      return json({ changes, issues, token: issues.length ? undefined : tokenFor(changes, subjectIds) });
+    }
+
+    const supplied = "token" in body ? body.token : undefined;
+    if (typeof supplied !== "string" || !/^[a-f0-9]{64}$/.test(supplied)) {
+      return json({ error: "ไม่พบผลตรวจ กรุณาตรวจข้อมูลใหม่" }, 400);
+    }
+    const result = await prisma.$transaction(async tx => {
+      const { changes, issues, subjectIds } = await inspectImport(tx, type, parsed.rows);
+      const expected = tokenFor(changes, subjectIds);
+      if (issues.length || !timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"))) throw new StaleImport();
+      await applyImport(tx, type, changes, subjectIds);
+      return {
+        added: changes.filter(change => change.action === "add").length,
+        updated: changes.filter(change => change.action === "update").length,
+        unchanged: changes.filter(change => change.action === "unchanged").length,
+      };
+    }, { timeout: 30000 });
+    return json(result);
   } catch (error) {
-    return error instanceof RequestBodyError
-      ? NextResponse.json({ error: error.message }, { status: error.status })
-      : NextResponse.json({ error: "อ่านข้อมูลไม่ได้" }, { status: 400 });
+    if (error instanceof RequestBodyError) return json({ error: error.message }, error.status);
+    if (error instanceof StaleImport) return json({ error: "ข้อมูลเปลี่ยนแล้ว กรุณาตรวจไฟล์อีกครั้ง" }, 409);
+    return json({ error: "ดำเนินการนำเข้าไม่ได้ในขณะนี้" }, 500);
   }
-  if (typeof body !== "object" || body === null || !("type" in body) || !("rows" in body)) {
-    return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
-  }
-  const { type, rows } = body;
-
-  if (!type || !rows || !Array.isArray(rows)) {
-    return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
-  }
-
-  const results = { success: 0, skip: 0, error: 0, errors: [] as string[] };
-
-  try {
-    if (type === "subjects") {
-      for (const row of rows) {
-        try {
-          await prisma.subject.upsert({
-            where: { code: String(row.code).trim() },
-            update: {
-              name: String(row.name).trim(),
-              periodsPerWeek: Number(row.periodsPerWeek) || 1,
-              isCommon: String(row.isCommon).trim() === "สามัญ" || String(row.isCommon).trim() === "true",
-            },
-            create: {
-              code: String(row.code).trim(),
-              name: String(row.name).trim(),
-              periodsPerWeek: Number(row.periodsPerWeek) || 1,
-              isCommon: String(row.isCommon).trim() === "สามัญ" || String(row.isCommon).trim() === "true",
-            },
-          });
-          results.success++;
-        } catch {
-          results.error++;
-          results.errors.push(`${row.code}: บันทึกแถวนี้ไม่ได้`);
-        }
-      }
-    }
-
-    else if (type === "classgroups") {
-      for (const row of rows) {
-        try {
-          await prisma.classGroup.upsert({
-            where: { name: String(row.name).trim() },
-            update: {
-              year: Number(row.year) || 1,
-              pairKey: row.pairKey ? String(row.pairKey).trim() : null,
-              maxEndPeriod: row.maxEndPeriod ? Number(row.maxEndPeriod) : null,
-            },
-            create: {
-              name: String(row.name).trim(),
-              year: Number(row.year) || 1,
-              pairKey: row.pairKey ? String(row.pairKey).trim() : null,
-              maxEndPeriod: row.maxEndPeriod ? Number(row.maxEndPeriod) : null,
-            },
-          });
-          results.success++;
-        } catch {
-          results.error++;
-          results.errors.push(`${row.name}: บันทึกแถวนี้ไม่ได้`);
-        }
-      }
-    }
-
-    else if (type === "rooms") {
-      for (const row of rows) {
-        try {
-          await prisma.room.upsert({
-            where: { name: String(row.name).trim() },
-            update: { capacity: Number(row.capacity) || 40 },
-            create: { name: String(row.name).trim(), capacity: Number(row.capacity) || 40 },
-          });
-          results.success++;
-        } catch {
-          results.error++;
-          results.errors.push(`${row.name}: บันทึกแถวนี้ไม่ได้`);
-        }
-      }
-    }
-
-    else if (type === "teachers") {
-      for (const row of rows) {
-        try {
-          const teacher = await prisma.teacher.upsert({
-            where: { code: String(row.code).trim() },
-            update: {
-              name: String(row.name).trim(),
-              maxPeriodsPerDay: Number(row.maxPeriodsPerDay) || 4,
-            },
-            create: {
-              code: String(row.code).trim(),
-              name: String(row.name).trim(),
-              maxPeriodsPerDay: Number(row.maxPeriodsPerDay) || 4,
-            },
-          });
-
-          // กำหนดวิชาที่สอน (คั่นด้วย ,)
-          if (row.subjectCodes) {
-            const codes = String(row.subjectCodes).split(",").map((s: string) => s.trim()).filter(Boolean);
-            for (const code of codes) {
-              const subject = await prisma.subject.findUnique({ where: { code } });
-              if (subject) {
-                await prisma.teacherSubject.upsert({
-                  where: { teacherId_subjectId: { teacherId: teacher.id, subjectId: subject.id } },
-                  update: {},
-                  create: { teacherId: teacher.id, subjectId: subject.id },
-                });
-              }
-            }
-          }
-          results.success++;
-        } catch {
-          results.error++;
-          results.errors.push(`${row.code}: บันทึกแถวนี้ไม่ได้`);
-        }
-      }
-    }
-
-    else {
-      return NextResponse.json({ error: "ประเภทข้อมูลไม่รองรับ" }, { status: 400 });
-    }
-
-  } catch {
-    return NextResponse.json({ error: "นำเข้าข้อมูลไม่ได้ในขณะนี้" }, { status: 500 });
-  }
-
-  return NextResponse.json(results);
 }
