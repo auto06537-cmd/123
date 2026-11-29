@@ -192,6 +192,10 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
   - การขอลิงก์ใหม่จะไม่ยกเลิกลิงก์เดิมที่ยังไม่หมดอายุของอีเมลนั้น ทำให้ผู้ใช้ยังใช้ลิงก์เดิมได้หากอีเมลแรกมาช้ากว่า
   - เมื่อยืนยันด้วยลิงก์ใดลิงก์หนึ่งสำเร็จใน `prisma.$transaction` ระบบจะยกเลิกลิงก์ที่เหลือทั้งหมดของอีเมลนั้นทันที (`consumedAt = now`) และรองรับการยืนยันพร้อมกันทั้งลิงก์เดียวกันและคนละลิงก์ของอีเมลเดียวกันโดยสร้างได้เพียง 1 บัญชี (`[200, 409]`)
 - **ผลทดสอบล่าสุด:** `node --test app/api/auth/register/route.test.cjs` ผ่าน **4/4**, `npm run check` ผ่าน **130/130** เทสต์ (0 fail), และ `npm run build` ผ่านสมบูรณ์
+- **การป้องกัน Redirect และ Timeout ของ Mail Webhook (`lib/mail.ts`, `.env.example`, `app/api/auth/register/route.test.cjs`):**
+  - เรียก webhook ด้วย `redirect: "manual"` และ `AbortController` ตาม `MAIL_WEBHOOK_TIMEOUT_MS` (default 10,000 ms, ช่วง 50–30,000 ms) ปฏิเสธสถานะ 3xx (`opaqueredirect` หรือ 300–399) และ timeout ด้วย `MailDeliveryError` เพื่อให้ `/api/auth/register` ใช้เส้นทางจัดการส่งเมลล้มเหลวเดิม (ลบ `PendingRegistration` ที่เพิ่งสร้างและคืน `503` โดยไม่แจ้งว่าส่งแล้ว)
+  - เพิ่มเทสต์เรียก webhook ผ่าน HTTP จริงบนเครื่อง (`127.0.0.1`) ครอบคลุม 202, 503, 302 → HTML 200 (ยืนยันว่าไม่ตาม redirect ไปปลายทาง HTML 200) และ timeout; `node --test app/api/auth/register/route.test.cjs` ผ่าน **5/5**, `npm run check` ผ่าน **131/131** เทสต์ (0 fail), และ `npm run build` ผ่านสมบูรณ์
+
 
 
 

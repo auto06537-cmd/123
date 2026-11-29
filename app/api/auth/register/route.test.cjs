@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { createHash, generateKeyPairSync, sign } = require("node:crypto");
 const { mkdtempSync, readFileSync, rmdirSync, rmSync } = require("node:fs");
+const http = require("node:http");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -153,6 +154,10 @@ async function setupHarness(t, opts = {}) {
     AUTH_MAX_CONCURRENT_BCRYPT: process.env.AUTH_MAX_CONCURRENT_BCRYPT,
     NODE_ENV: process.env.NODE_ENV,
     AUTH_LOCAL_VERIFY_PREVIEW: process.env.AUTH_LOCAL_VERIFY_PREVIEW,
+    MAIL_WEBHOOK_URL: process.env.MAIL_WEBHOOK_URL,
+    MAIL_FROM: process.env.MAIL_FROM,
+    MAIL_API_KEY: process.env.MAIL_API_KEY,
+    MAIL_WEBHOOK_TIMEOUT_MS: process.env.MAIL_WEBHOOK_TIMEOUT_MS,
   };
   process.env.APP_ORIGIN = opts.appOrigin ?? "https://timetable.example";
   process.env.GOOGLE_CLIENT_ID = "google-client-id.apps.googleusercontent.com";
@@ -162,11 +167,18 @@ async function setupHarness(t, opts = {}) {
   process.env.AUTH_MAX_CONCURRENT_BCRYPT = String(opts.maxConcurrentBcrypt ?? 4);
   process.env.NODE_ENV = opts.nodeEnv ?? "test";
   process.env.AUTH_LOCAL_VERIFY_PREVIEW = opts.localVerifyPreview ?? "";
+  process.env.MAIL_WEBHOOK_URL = opts.mailWebhookUrl ?? "";
+  process.env.MAIL_FROM = opts.mailFrom ?? "";
+  process.env.MAIL_API_KEY = opts.mailApiKey ?? "";
+  process.env.MAIL_WEBHOOK_TIMEOUT_MS = opts.mailWebhookTimeoutMs ? String(opts.mailWebhookTimeoutMs) : "";
 
   const prevFetch = globalThis.fetch;
   let nextIdToken = "";
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, init) => {
     const href = String(url);
+    if (href.startsWith("http://127.0.0.1:")) {
+      return prevFetch(url, init);
+    }
     if (href === "https://www.googleapis.com/oauth2/v3/certs") {
       return { ok: true, json: async () => ({ keys: [publicJwk] }) };
     }
@@ -659,4 +671,119 @@ test("online mode reports email registration unavailable without mail provider, 
     });
     assert.equal(unconsumed, 0);
   }
+});
+
+test("mail webhook over real local HTTP handles 202, 503, 302->HTML 200 redirect rejection, and timeout", async t => {
+  let mode = "202";
+  let htmlTargetHits = 0;
+  const receivedPayloads = [];
+  const openTimers = new Set();
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/html-200") {
+      htmlTargetHits += 1;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><body>Fake Login Page</body></html>");
+      return;
+    }
+
+    const chunks = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => {
+      if (mode === "202") {
+        receivedPayloads.push({
+          auth: req.headers.authorization,
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        });
+        res.writeHead(202, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ queued: true }));
+      } else if (mode === "503") {
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "provider down" }));
+      } else if (mode === "302") {
+        const port = server.address().port;
+        res.writeHead(302, { Location: `http://127.0.0.1:${port}/html-200` });
+        res.end();
+      } else if (mode === "timeout") {
+        const timer = setTimeout(() => {
+          openTimers.delete(timer);
+          if (!res.writableEnded) {
+            res.writeHead(202);
+            res.end();
+          }
+        }, 600);
+        openTimers.add(timer);
+        req.on("close", () => {
+          clearTimeout(timer);
+          openTimers.delete(timer);
+        });
+      }
+    });
+  });
+
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  t.after(async () => {
+    for (const timer of openTimers) clearTimeout(timer);
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  const h = await setupHarness(t, {
+    appOrigin: "https://timetable.example",
+    nodeEnv: "production",
+    mailWebhookUrl: `http://127.0.0.1:${port}/send`,
+    mailFrom: "noreply@timetable.example",
+    mailApiKey: "fixture-webhook-key",
+    mailWebhookTimeoutMs: 120,
+  });
+
+  // 1. Webhook returns 202 -> API returns 202, payload delivered, PendingRegistration kept.
+  mode = "202";
+  const res202 = await h.registerRoute.POST(makeReq({
+    peerIp: "10.0.0.81",
+    body: { email: "http-ok@school.test" },
+  }));
+  assert.equal(res202.status, 202);
+  assert.equal(res202.body.ok, true);
+  assert.equal(res202.body.verificationUrl, undefined);
+  assert.equal(receivedPayloads.length, 1);
+  assert.equal(receivedPayloads[0].auth, "Bearer fixture-webhook-key");
+  assert.equal(receivedPayloads[0].body.to, "http-ok@school.test");
+  assert.equal(receivedPayloads[0].body.from, "noreply@timetable.example");
+  assert.ok(receivedPayloads[0].body.verificationUrl.startsWith("https://timetable.example/verify-email?token="));
+  assert.equal(await h.root.pendingRegistration.count({ where: { email: "http-ok@school.test" } }), 1);
+
+  // 2. Webhook returns 503 -> API returns 503 (never says sent) and deletes PendingRegistration.
+  mode = "503";
+  const res503 = await h.registerRoute.POST(makeReq({
+    peerIp: "10.0.0.82",
+    body: { email: "http-503@school.test" },
+  }));
+  assert.equal(res503.status, 503);
+  assert.equal(res503.body.ok, undefined);
+  assert.equal(await h.root.pendingRegistration.count({ where: { email: "http-503@school.test" } }), 0);
+
+  // 3. Webhook returns 302 -> HTML 200: redirect MUST be rejected without following to /html-200, API returns 503 and cleans up.
+  mode = "302";
+  const res302 = await h.registerRoute.POST(makeReq({
+    peerIp: "10.0.0.83",
+    body: { email: "http-302@school.test" },
+  }));
+  assert.equal(res302.status, 503);
+  assert.equal(res302.body.ok, undefined);
+  assert.equal(htmlTargetHits, 0, "mail webhook fetch must not follow 302 redirects");
+  assert.equal(await h.root.pendingRegistration.count({ where: { email: "http-302@school.test" } }), 0);
+
+  // 4. Webhook hangs past MAIL_WEBHOOK_TIMEOUT_MS -> aborted on timeout, API returns 503 and cleans up.
+  mode = "timeout";
+  const t0 = Date.now();
+  const resTimeout = await h.registerRoute.POST(makeReq({
+    peerIp: "10.0.0.84",
+    body: { email: "http-timeout@school.test" },
+  }));
+  const elapsed = Date.now() - t0;
+  assert.equal(resTimeout.status, 503);
+  assert.equal(resTimeout.body.ok, undefined);
+  assert.ok(elapsed < 500, `expected timeout well before 600ms server delay, got ${elapsed}ms`);
+  assert.equal(await h.root.pendingRegistration.count({ where: { email: "http-timeout@school.test" } }), 0);
 });

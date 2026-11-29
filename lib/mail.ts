@@ -23,8 +23,19 @@ export class MailDeliveryError extends Error {
 }
 
 const MAX_MOCK_MESSAGES = 100;
+const DEFAULT_WEBHOOK_TIMEOUT_MS = 10_000;
+const MIN_WEBHOOK_TIMEOUT_MS = 50;
+const MAX_WEBHOOK_TIMEOUT_MS = 30_000;
 const mockMailbox: VerificationEmailMessage[] = [];
 let customTransport: MailTransport | null = null;
+
+function getWebhookTimeoutMs(): number {
+  const parsed = Number(process.env.MAIL_WEBHOOK_TIMEOUT_MS);
+  if (Number.isInteger(parsed) && parsed >= MIN_WEBHOOK_TIMEOUT_MS && parsed <= MAX_WEBHOOK_TIMEOUT_MS) {
+    return parsed;
+  }
+  return DEFAULT_WEBHOOK_TIMEOUT_MS;
+}
 
 export function setMailTransport(transport: MailTransport | null) {
   customTransport = transport;
@@ -102,6 +113,9 @@ export async function sendRegistrationVerificationEmail(params: {
   if (webhook) {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (webhook.apiKey) headers.Authorization = `Bearer ${webhook.apiKey}`;
+    const timeoutMs = getWebhookTimeoutMs();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try {
       response = await fetch(webhook.url, {
@@ -114,14 +128,24 @@ export async function sendRegistrationVerificationEmail(params: {
           verificationUrl: message.verificationUrl,
           expiresInMinutes: message.expiresInMinutes,
         }),
+        redirect: "manual",
+        signal: controller.signal,
         cache: "no-store",
       });
     } catch {
-      throw new MailDeliveryError();
+      throw new MailDeliveryError("Mail provider request timed out or failed");
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      await response.body?.cancel().catch(() => {});
+      throw new MailDeliveryError(`Mail provider redirected with status ${response.status}`);
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       throw new MailDeliveryError(`Mail provider returned status ${response.status}`);
     }
+    await response.body?.cancel().catch(() => {});
     return;
   }
 
