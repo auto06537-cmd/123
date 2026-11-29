@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { basename, dirname, join, resolve } = require("node:path");
 const { performance } = require("node:perf_hooks");
 const { DatabaseSync } = require("node:sqlite");
 const { PrismaClient } = require("@prisma/client");
@@ -172,7 +172,11 @@ function transpile(relPath, modules = {}) {
       teacher1PublishedLessons: teacherRead.total,
     }, null, 2));
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    const resolved = resolve(folder);
+    if (dirname(resolved) !== resolve(tmpdir()) || !basename(resolved).startsWith("p8-restore-drill-")) {
+      throw new Error("Refusing to delete outside the temporary restore drill directory");
+    }
+    rmSync(resolved, { recursive: true, force: true });
   }
 })().catch(err => {
   console.error("BACKUP_DRILL_FAILED:", err);

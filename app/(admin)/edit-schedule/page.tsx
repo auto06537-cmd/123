@@ -1,6 +1,7 @@
 "use client";
 import { workspaceFetch } from "@/lib/workspace-fetch";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import ScheduleMoveReview, { scheduleDays as DAYS, type MoveSlot } from "@/components/ScheduleMoveReview";
 
 interface ClassGroup { id: number; name: string; year: number; }
 interface Period { id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean; }
@@ -12,6 +13,7 @@ interface Schedule {
   period: { id: number; periodNo: number };
   classGroup: { name: string };
   teacher?: { name: string } | null;
+  groups: { classGroup: { name: string } }[];
 }
 interface Issue { type: "error" | "warning"; message: string; detail?: string; }
 
@@ -21,7 +23,6 @@ const PUBLICATION_BLOCKERS: Record<string, string> = {
   MISSING_PERIODS: "จำนวนคาบยังไม่ครบ",
 };
 
-const DAYS = ["", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์"];
 const COLORS = [
   "bg-indigo-50 text-indigo-800 border-indigo-100",
   "bg-emerald-50 text-emerald-800 border-emerald-100",
@@ -43,29 +44,54 @@ export default function EditSchedulePage() {
   const [validationError, setValidationError] = useState("");
   const [publicationCheck, setPublicationCheck] = useState<{ ready: boolean; blockers: string[] } | null>(null);
   const validationRun = useRef(0);
-  const [dragging, setDragging] = useState<Schedule | null>(null);
+  const dragging = useRef<Schedule | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
-  const [editingCell, setEditingCell] = useState<Schedule | null>(null);
-  const [newRoom, setNewRoom] = useState("");
+  const [error, setError] = useState("");
+  const [scheduleError, setScheduleError] = useState("");
+  const [loadedGroup, setLoadedGroup] = useState<number | null>(null);
+  const [hasLegacyTools, setHasLegacyTools] = useState(false);
+  const [review, setReview] = useState<{ lesson: Schedule; target: MoveSlot } | null>(null);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
 
   useEffect(() => {
-    Promise.all([
-      workspaceFetch("/api/classgroups").then(r => r.json()),
-      workspaceFetch("/api/periods").then(r => r.json()),
-      workspaceFetch("/api/rooms").then(r => r.json()),
-    ]).then(([g, p, r]) => {
-      setGroups(g); setPeriods(p); setRooms(r);
-      if (g.length > 0) setSelectedGroup(g[0].id);
+    const controller = new AbortController();
+    void (async () => {
+      const response = await workspaceFetch("/api/schedules/replan/context", { signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "โหลดข้อมูลตารางไม่ได้");
+      if (controller.signal.aborted) return;
+      setGroups(data.groups);
+      setPeriods(data.periods);
+      setRooms(data.rooms);
+      setHasLegacyTools(data.hasLegacyTools === true);
+      setSelectedGroup(data.groups[0]?.id ?? null);
+    })().catch(cause => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "โหลดข้อมูลตารางไม่ได้");
     });
+    return () => controller.abort();
   }, []);
 
-  const loadSchedules = useCallback(async (gid: number) => {
-    const res = await workspaceFetch(`/api/schedules?classGroupId=${gid}`);
-    setSchedules(await res.json());
-  }, []);
-
-  useEffect(() => { if (selectedGroup) loadSchedules(selectedGroup); }, [selectedGroup]);
+  useEffect(() => {
+    if (selectedGroup === null) return;
+    const controller = new AbortController();
+    setScheduleError("");
+    setLoadedGroup(null);
+    void (async () => {
+      try {
+        const response = await workspaceFetch("/api/schedules/replan/context?classGroupId=" + selectedGroup, { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.schedules)) throw new Error(data.error ?? "โหลดตารางของกลุ่มนี้ไม่ได้");
+        if (!controller.signal.aborted) {
+          setSchedules(data.schedules);
+          setLoadedGroup(selectedGroup);
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) setScheduleError(cause instanceof Error ? cause.message : "โหลดตารางของกลุ่มนี้ไม่ได้");
+      }
+    })();
+    return () => controller.abort();
+  }, [selectedGroup, scheduleRefresh]);
 
   const clearValidation = () => {
     validationRun.current++;
@@ -103,59 +129,53 @@ export default function EditSchedulePage() {
     }
   };
 
-  // ย้ายคาบ (drop)
-  const handleDrop = async (targetDay: number, targetPeriodId: number) => {
-    if (!dragging) return;
+  const lessonSlot = (lesson: Schedule): MoveSlot => ({
+    dayOfWeek: lesson.dayOfWeek, periodId: lesson.period.id, roomId: lesson.room.id,
+  });
+
+  function openReview(lesson: Schedule, target = lessonSlot(lesson)) {
+    if (lesson.isLocked) return;
+    setMsg("");
+    setReview({ lesson, target });
+  }
+
+  function handleDrop(dayOfWeek: number, periodId: number) {
+    const lesson = dragging.current;
+    dragging.current = null;
     setDragOver(null);
-    if (dragging.dayOfWeek === targetDay && dragging.period.id === targetPeriodId) return;
+    if (!lesson || (lesson.dayOfWeek === dayOfWeek && lesson.period.id === periodId)) return;
+    openReview(lesson, { dayOfWeek, periodId, roomId: lesson.room.id });
+  }
 
-    const res = await workspaceFetch(`/api/schedules/${dragging.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dayOfWeek: targetDay, periodId: targetPeriodId, roomId: dragging.room.id }),
-    });
-
-    if (res.ok) {
-      setMsg("✅ ย้ายคาบสำเร็จ");
-      if (selectedGroup) loadSchedules(selectedGroup);
-      clearValidation();
-    } else {
-      const err = await res.json();
-      setMsg("❌ " + err.error);
-    }
-    setDragging(null);
-    setTimeout(() => setMsg(""), 3000);
-  };
-
-  // แก้ห้องเรียน
-  const saveRoomChange = async () => {
-    if (!editingCell || !newRoom) return;
-    const res = await workspaceFetch(`/api/schedules/${editingCell.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dayOfWeek: editingCell.dayOfWeek, periodId: editingCell.period.id, roomId: Number(newRoom) }),
-    });
-    if (res.ok) {
-      setMsg("✅ เปลี่ยนห้องเรียนสำเร็จ");
-      if (selectedGroup) loadSchedules(selectedGroup);
-      clearValidation();
-    } else {
-      const err = await res.json();
-      setMsg("❌ " + err.error);
-    }
-    setEditingCell(null);
-    setTimeout(() => setMsg(""), 3000);
-  };
-
-  // ลบคาบ
-  const deleteSlot = async (id: number) => {
-    if (!confirm("ลบคาบนี้?")) return;
-    await workspaceFetch(`/api/schedules/${id}`, { method: "DELETE" });
-    setMsg("✅ ลบคาบแล้ว");
-    if (selectedGroup) loadSchedules(selectedGroup);
+  function refreshSchedules() {
+    setLoadedGroup(null);
+    setScheduleRefresh(value => value + 1);
     clearValidation();
-    setTimeout(() => setMsg(""), 3000);
-  };
+  }
+
+  function moveSaved(draftNumber?: number) {
+    setReview(null);
+    refreshSchedules();
+    setMsg(draftNumber === undefined ? "✅ บันทึกการย้ายคาบแล้ว" : "✅ บันทึกการย้ายคาบเป็นฉบับร่างที่ " + draftNumber);
+  }
+
+  async function deleteSlot(id: number) {
+    if (!window.confirm("ลบคาบนี้?")) return;
+    setMsg("");
+    try {
+      const response = await workspaceFetch("/api/schedules/" + id, { method: "DELETE" });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error ?? "ไม่สามารถลบคาบนี้ได้");
+      }
+      setLoadedGroup(null);
+      setScheduleRefresh(value => value + 1);
+      setMsg("✅ ลบคาบแล้ว");
+      clearValidation();
+    } catch (cause) {
+      setMsg("❌ " + (cause instanceof Error ? cause.message : "ไม่สามารถลบคาบนี้ได้"));
+    }
+  }
 
   const teachPeriods = periods.filter(p => !p.isLunch);
   const lunchPeriod = periods.find(p => p.isLunch);
@@ -165,16 +185,16 @@ export default function EditSchedulePage() {
   schedules.forEach(s => { if (!subjectColorMap[s.subject.name]) subjectColorMap[s.subject.name] = COLORS[ci++ % COLORS.length]; });
 
   const getCell = (day: number, periodId: number) =>
-    schedules.find(s => s.dayOfWeek === day && s.period.id === periodId);
+    loadedGroup === selectedGroup ? schedules.find(s => s.dayOfWeek === day && s.period.id === periodId) : undefined;
 
   return (
     <div>
       <div className="mb-6 flex items-start justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-gray-800">แก้ตารางด้วยมือ</h1>
-          <p className="text-gray-500 text-sm mt-1">ลากคาบเพื่อย้าย คลิกเพื่อเปลี่ยนห้อง หรือลบคาบ</p>
+          <p className="text-gray-500 text-sm mt-1">ลากคาบหรือเลือกย้าย/เปลี่ยนห้องเพื่อตรวจผลก่อนบันทึก</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {hasLegacyTools && <div className="flex flex-wrap gap-2">
           <button onClick={() => validate(false)} disabled={!selectedGroup || validating}
             className="px-4 py-2 bg-amber-500 text-white text-sm rounded-lg hover:bg-amber-600 disabled:opacity-40">
             ตรวจกลุ่มที่เลือก
@@ -183,7 +203,7 @@ export default function EditSchedulePage() {
             className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40">
             ตรวจก่อนเผยแพร่ทั้งชุดงาน
           </button>
-        </div>
+        </div>}
       </div>
 
       {validating && <p role="status" className="mb-5 text-sm text-gray-700">กำลังตรวจตาราง...</p>}
@@ -233,7 +253,7 @@ export default function EditSchedulePage() {
         <p role="status" className="mb-5 text-sm text-emerald-700">ตรวจแล้ว คาบครบและไม่มีข้อผิดพลาด</p>
       )}
       {validationError && <p role="alert" className="mb-5 text-sm text-red-700">{validationError}</p>}
-      {missingPeriods === null && !validationError && !validating && (
+      {hasLegacyTools && missingPeriods === null && !validationError && !validating && (
         <div className="mb-5 text-xs text-gray-400">เลือกตรวจเฉพาะกลุ่ม หรือตรวจความพร้อมทั้งชุดงาน</div>
       )}
 
@@ -247,7 +267,7 @@ export default function EditSchedulePage() {
               <div className="text-xs text-gray-400 mb-1">ปวช.{y}</div>
               <div className="flex gap-2 flex-wrap">
                 {yGroups.map(g => (
-                  <button key={g.id} onClick={() => { setSelectedGroup(g.id); clearValidation(); }}
+                  <button key={g.id} onClick={() => { dragging.current = null; setMsg(""); setSelectedGroup(g.id); clearValidation(); }}
                     className={`px-4 py-1.5 rounded-full text-sm border transition-colors ${
                       selectedGroup === g.id ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300"
                     }`}>
@@ -261,12 +281,13 @@ export default function EditSchedulePage() {
       </div>
 
       {msg && (
-        <div className={`mb-4 px-4 py-2 rounded-lg border text-sm ${msg.startsWith("✅") ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"}`}>
+        <div role={msg.startsWith("✅") ? "status" : "alert"} className={`mb-4 px-4 py-2 rounded-lg border text-sm ${msg.startsWith("✅") ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"}`}>
           {msg}
         </div>
       )}
 
-      <div className="text-xs text-gray-400 mb-2">💡 ลากคาบเพื่อย้าย — คลิกเพื่อเปลี่ยนห้องหรือลบ</div>
+      {(error || scheduleError) && <p role="alert" className="mb-4 text-sm text-red-700">{error || scheduleError}</p>}
+      {selectedGroup !== null && loadedGroup !== selectedGroup && !scheduleError && <p role="status" className="mb-4 text-sm text-gray-600">กำลังโหลดคาบเรียน…</p>}
 
       {/* ตาราง */}
       <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
@@ -275,7 +296,7 @@ export default function EditSchedulePage() {
             <tr className="bg-gray-50 border-b border-gray-100">
               <th className="px-3 py-3 text-left text-gray-500 font-medium w-20">วัน</th>
               {teachPeriods.map((period, idx) => (
-                <>
+                <Fragment key={period.id}>
                   {lunchPeriod && period.periodNo === 5 && idx > 0 && (
                     <th key="lunch" className="px-2 py-3 text-center text-amber-600 font-medium bg-amber-50 w-14">
                       พัก<br/><span className="font-normal text-[10px]">{lunchPeriod.startTime}</span>
@@ -285,7 +306,7 @@ export default function EditSchedulePage() {
                     คาบ {period.periodNo}<br/>
                     <span className="font-normal text-[10px] text-gray-400">{period.startTime}</span>
                   </th>
-                </>
+                </Fragment>
               ))}
             </tr>
           </thead>
@@ -298,20 +319,20 @@ export default function EditSchedulePage() {
                   const dropKey = `${day}-${period.id}`;
                   const isOver = dragOver === dropKey;
                   return (
-                    <>
+                    <Fragment key={period.id}>
                       {lunchPeriod && period.periodNo === 5 && idx > 0 && (
                         <td key="lunch" className="bg-amber-50/40" />
                       )}
-                      <td key={period.id}
+                      <td data-day={day} data-period={period.id}
                         className={`px-1.5 py-1.5 transition-colors ${isOver ? "bg-indigo-50" : ""}`}
-                        onDragOver={e => { e.preventDefault(); setDragOver(dropKey); }}
+                        onDragOver={event => { if (dragging.current) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDragOver(dropKey); } }}
                         onDragLeave={() => setDragOver(null)}
-                        onDrop={() => handleDrop(day, period.id)}>
+                        onDrop={event => { if (dragging.current) { event.preventDefault(); handleDrop(day, period.id); } }}>
                         {cell ? (
                           <div
                             draggable={!cell.isLocked}
-                            onDragStart={() => setDragging(cell)}
-                            onDragEnd={() => { setDragging(null); setDragOver(null); }}
+                            onDragStart={event => { if (cell.isLocked) { event.preventDefault(); return; } dragging.current = cell; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(cell.id)); }}
+                            onDragEnd={() => { dragging.current = null; setDragOver(null); }}
                             className={`rounded-lg px-1.5 py-1.5 border text-center cursor-grab active:cursor-grabbing select-none ${
                               subjectColorMap[cell.subject.name]
                             } ${cell.isLocked ? "opacity-60 cursor-not-allowed" : ""}`}>
@@ -319,10 +340,10 @@ export default function EditSchedulePage() {
                             <div className="text-[10px] opacity-70">{cell.room.name}</div>
                             {!cell.isLocked && (
                               <div className="flex justify-center gap-1.5 mt-1">
-                                <button onClick={() => { setEditingCell(cell); setNewRoom(String(cell.room.id)); }}
-                                  className="text-[10px] underline opacity-60 hover:opacity-100">ห้อง</button>
-                                <button onClick={() => deleteSlot(cell.id)}
-                                  className="text-[10px] underline opacity-60 hover:opacity-100 text-red-600">ลบ</button>
+                                <button onClick={() => openReview(cell)}
+                                  className="text-[10px] underline opacity-60 hover:opacity-100">ย้าย/เปลี่ยนห้อง</button>
+                                {hasLegacyTools && <button onClick={() => deleteSlot(cell.id)}
+                                  className="text-[10px] underline opacity-60 hover:opacity-100 text-red-600">ลบ</button>}
                               </div>
                             )}
                           </div>
@@ -330,7 +351,7 @@ export default function EditSchedulePage() {
                           <div className={`h-12 rounded-lg border border-dashed transition-colors ${isOver ? "border-indigo-400 bg-indigo-50" : "border-gray-200 bg-gray-50"}`} />
                         )}
                       </td>
-                    </>
+                    </Fragment>
                   );
                 })}
               </tr>
@@ -339,29 +360,20 @@ export default function EditSchedulePage() {
         </table>
       </div>
 
-      {/* Modal เปลี่ยนห้องเรียน */}
-      {editingCell && (
-        <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl border border-gray-200 p-6 w-80 shadow-lg">
-            <h3 className="font-medium text-gray-800 mb-1">{editingCell.subject.name}</h3>
-            <p className="text-xs text-gray-500 mb-4">คาบ {editingCell.period.periodNo} วัน{DAYS[editingCell.dayOfWeek]}</p>
-            <label className="text-xs text-gray-500 mb-1 block">เปลี่ยนห้องเรียน</label>
-            <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-4"
-              value={newRoom} onChange={e => setNewRoom(e.target.value)}>
-              {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-            </select>
-            <div className="flex gap-2">
-              <button onClick={saveRoomChange}
-                className="flex-1 px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700">
-                บันทึก
-              </button>
-              <button onClick={() => setEditingCell(null)}
-                className="flex-1 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">
-                ยกเลิก
-              </button>
-            </div>
-          </div>
-        </div>
+      {review && (
+        <ScheduleMoveReview
+          scheduleId={review.lesson.id}
+          subject={review.lesson.subject.name}
+          groups={[...new Set([review.lesson.classGroup.name, ...review.lesson.groups.map(group => group.classGroup.name)])]}
+          teacher={review.lesson.teacher?.name}
+          from={lessonSlot(review.lesson)}
+          initialTarget={review.target}
+          periods={teachPeriods}
+          rooms={rooms}
+          onCancel={() => setReview(null)}
+          onSaved={moveSaved}
+          onRefresh={refreshSchedules}
+        />
       )}
     </div>
   );

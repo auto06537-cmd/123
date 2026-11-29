@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -176,7 +176,7 @@ export function restoreSqliteDatabase(backupPath: string, restorePath: string): 
   mkdirSync(dirname(dst), { recursive: true });
 
   const restoreStart = performance.now();
-  copyFileSync(src, dst);
+  copyFileSync(src, dst, constants.COPYFILE_EXCL);
   const restoreMs = Number((performance.now() - restoreStart).toFixed(2));
 
   const verifyStart = performance.now();
