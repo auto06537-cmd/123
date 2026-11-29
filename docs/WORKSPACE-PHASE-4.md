@@ -60,3 +60,25 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - การสลับใช้ `authorizeWorkspaceAccess` แทน `denyUnlessAdmin` ใน API ธุรกิจแต่ละกลุ่ม และหน้า UI จัดการสมาชิก/คำเชิญ/ผูกบัญชีครู
 - การจำกัดให้ครูเห็นเฉพาะ "ฉบับเผยแพร่" (Phase 6) และการมอบสิทธิ์ Owner ของชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
 
+## จุดตรวจ A — Google Sign-In และเซสชัน
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `.env.example`: เพิ่มชื่อตัวแปรและค่าตัวอย่าง `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (ไม่เพิ่ม dependency ภายนอกใหม่ ใช้ `node:crypto` + `fetch` ใน Node.js 20+ ตามเอกสารทางการ Google OpenID Connect: https://developers.google.com/identity/openid-connect/openid-connect)
+- `lib/google-oidc.ts`: รองรับ Authorization Code + PKCE (`S256`), ตรวจ `state` และ `nonce` ด้วย `timingSafeEqual`, ตรวจลายเซ็น `RS256` ผ่าน Google JWKS, ตรวจ `iss`, `aud`, `exp`, `iat`, `email_verified === true`, ใช้ `sub` เป็นตัวตนหลักใน `UserAccount` (เปลี่ยนอีเมลแต่ `sub` เดิมจะอัปเดตแถวเดิมไม่สร้างบัญชีใหม่) และกรอง redirect ภายในเว็บเท่านั้น (`sanitizeInternalRedirect`)
+- `app/api/auth/google/start/route.ts` และ `app/api/auth/google/callback/route.ts`: เปิดทางเข้า OIDC, เก็บ flow state ในคุกกี้ `google_oidc_flow` แบบ `HttpOnly`/`SameSite=Lax` อายุ 10 นาที และล้างทิ้งเมื่อ callback, สร้าง `UserSession` เฉพาะหลังยืนยันตัวตนผ่าน, เพิกถอน `admin_session` เดิมเมื่อล็อกอิน Google และไม่มอบ Owner ชุด `legacy` อัตโนมัติ
+- `app/api/auth/login/route.ts`, `app/api/auth/logout/route.ts`, `lib/workspace-session.ts`: เมื่อ Admin ล็อกอินสำเร็จจะเพิกถอน `user_session` เดิม, `logout` เพิกถอนทั้ง `admin_session` และ `user_session`, และหากมีทั้งสองคุกกี้พร้อมกัน `getAuthenticatedSession` จะเลือกเซสชันที่สร้างล่าสุด
+- `app/login/page.tsx`, `components/LoginPageClient.tsx`, `app/(admin)/layout.tsx`: เพิ่มปุ่ม "เข้าสู่ระบบด้วย Google" บนหน้า Login โดยคงฟอร์ม Admin เดิม และให้ `AdminLayout` รองรับ `getAuthenticatedSession`
+- `app/api/auth/google/route.test.cjs`: ทดสอบ start/callback/logout ด้วย RSA key pair จำลองและ SQLite จำลอง
+
+### การทดสอบและสถานะ
+- คำสั่งทดสอบ: `node --test app/api/auth/google/route.test.cjs` (ผ่าน 4/4) และ `npm run check` (ผ่านทั้งหมด **108/108** เทสต์, 0 fail)
+- **สถานะ Google Sign-In:**
+  - **ผ่าน Google จำลองแล้ว** (PKCE, state/nonce, ลายเซ็น JWKS, `iss`/`aud`/`exp`/`email_verified`, เปลี่ยนอีเมลด้วย `sub` เดิม, ปฏิเสธ external redirect, logout และ dual-session)
+  - **รอทดสอบบัญชีจริงใน staging** (ต้องตั้งค่า `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` ในสภาพแวดล้อมทดสอบ และลงทะเบียน Authorized Redirect URI เป็น `${APP_ORIGIN}/api/auth/google/callback` เช่น `http://localhost:3000/api/auth/google/callback` สำหรับเครื่องทดสอบ หรือ `https://<staging-host>/api/auth/google/callback` สำหรับ staging)
+
+### งานที่ยังค้างหลังจุดตรวจ A
+- จุดตรวจ B: หน้าจัดการสมาชิก/คำเชิญ และ API สมาชิก/คำเชิญ/การเลือกชุดงานสำหรับบัญชี Google
+- จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
+- ทดสอบบัญชี Google จริงใน staging เมื่อตั้งค่า OAuth Client แล้ว
+
+
