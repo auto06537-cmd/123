@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAppOrigin, revokeAdminSession, setAdminSessionCookie } from "@/lib/auth";
+import { getAppOrigin, revokeAdminSession, revokeUserSession, setAdminSessionCookie, setUserSessionCookie } from "@/lib/auth";
 
 function reply(body: { ok: true } | { error: string }, status: number) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -13,9 +13,10 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await revokeAdminSession(req);
+    await Promise.all([revokeAdminSession(req), revokeUserSession(req)]);
     const response = reply({ ok: true }, 200);
     setAdminSessionCookie(response, origin, "", new Date(0));
+    setUserSessionCookie(response, origin, "", new Date(0));
     return response;
   } catch {
     return reply({ error: "ออกจากระบบไม่ได้ในขณะนี้" }, 500);

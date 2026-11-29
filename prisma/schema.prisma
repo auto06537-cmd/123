@@ -248,9 +248,6 @@ model Workspace {
   teacherSubjects TeacherSubject[]
   teacherBusy TeacherBusy[]
   schedules Schedule[]
-  closedWeekdays Int @default(0)
-  internshipMode String?
-  holidayDates String @default("[]")
   scheduleGroups ScheduleGroup[]
   lockedSlots LockedSlot[]
   classGroupSubjects ClassGroupSubject[]

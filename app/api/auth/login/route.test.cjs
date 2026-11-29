@@ -100,7 +100,7 @@ function fixture(t, options = {}) {
     cookies: { get: (name) => name === cookieName && options.token ? { value: options.token } : undefined },
     headers: new Headers({ Origin: options.origin === undefined ? origin : options.origin }),
   });
-  return { db, before, rows, login, logout, req, ...auth, comparisons };
+  return { db, before, rows, login, logout, req, ...auth, comparisons, NextResponse: bindings.NextResponse };
 }
 
 const credentials = { username: "admin", password };
@@ -252,31 +252,72 @@ test("every business handler enforces session checks before accessing its data",
   const routes = readdirSync(join(root, "app/api"), { recursive: true, withFileTypes: true })
     .filter((file) => file.isFile() && file.name === "route.ts" &&
       !file.parentPath.startsWith(join(root, "app/api/auth")));
-  assert.equal(routes.length, 25);
+  assert.equal(routes.length, 29);
   let checks = 0;
   const allowed = new Error("business code reached");
   const handlers = [];
   for (const route of routes) {
     const file = join(route.parentPath, route.name);
+    let reached = false;
     const api = load(relative(root, file), {
+      NextResponse: f.NextResponse,
+      getAppOrigin: f.getAppOrigin,
+      RequestBodyError: class RequestBodyError extends Error {},
+      positiveInt: (value) => {
+        const n = Number(value);
+        return Number.isSafeInteger(n) && n > 0 ? n : null;
+      },
       denyUnlessAdmin: async (req) => {
         const denied = await f.denyUnlessAdmin(req);
-        if (!denied) throw allowed;
+        if (!denied) {
+          reached = true;
+          throw allowed;
+        }
         return denied;
+      },
+      authorizeWorkspaceAccess: async (req) => {
+        const denied = await f.denyUnlessAdmin(req);
+        if (!denied) {
+          reached = true;
+          throw allowed;
+        }
+        return { ok: false, error: denied };
+      },
+      getAuthenticatedSession: async (req) => {
+        const session = await f.readAdminSession(req);
+        if (!session) return null;
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          const denied = await f.denyUnlessAdmin(req);
+          if (denied) return { kind: "admin", adminId: session.adminId, tokenHash: "x", active: { id: 1, name: "legacy" } };
+        }
+        reached = true;
+        throw allowed;
       },
     });
     for (const [method, handler] of Object.entries(api)) {
       const call = (sentToken, sentOrigin) => handler(f.req(null, { token: sentToken, origin: sentOrigin, method }), { params: { id: "1" } });
       handlers.push(call);
       for (const invalid of [undefined, forged, expired]) {
+        reached = false;
         assert.equal((await call(invalid)).status, 401, `${method} ${file}`);
+        assert.equal(reached, false, `${method} ${file}`);
       }
-      if (method !== "GET") assert.equal((await call(token, "https://other.example")).status, 403);
-      await assert.rejects(call(token), (error) => error === allowed);
+      if (method !== "GET") {
+        reached = false;
+        assert.equal((await call(token, "https://other.example")).status, 403, `${method} ${file}`);
+        assert.equal(reached, false, `${method} ${file}`);
+      }
+      reached = false;
+      try {
+        await call(token);
+      } catch (error) {
+        assert.equal(error, allowed, `${method} ${file}`);
+      }
+      assert.equal(reached, true, `expected ${method} ${file} to pass auth guard`);
       checks++;
     }
   }
-  assert.equal(checks, 42);
+  assert.equal(checks, 51);
   assert.equal((await f.logout(f.req(null, { token }))).status, 200);
   for (const call of handlers) assert.equal((await call(token)).status, 401);
 });

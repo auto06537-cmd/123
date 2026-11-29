@@ -38,36 +38,67 @@ export async function getWorkspaceSession(req: SessionCookies) {
 }
 
 export async function getAuthenticatedSession(req: SessionCookies): Promise<AdminWorkspaceSession | UserWorkspaceSession | null> {
-  const adminSession = await getWorkspaceSession(req);
-  if (adminSession) {
-    return { kind: "admin", ...adminSession };
+  const adminTokenHash = requestTokenHash(req);
+  const userTokenHash = requestUserTokenHash?.(req) ?? null;
+
+  const [adminRow, userRow] = await Promise.all([
+    adminTokenHash
+      ? root.adminSession.findUnique({
+          where: { tokenHash: adminTokenHash },
+          select: {
+            adminId: true,
+            createdAt: true,
+            expiresAt: true,
+            activeWorkspace: { select: { id: true, name: true, adminOwnerId: true, legacyKey: true, archivedAt: true } },
+          },
+        })
+      : Promise.resolve(null),
+    userTokenHash
+      ? root.userSession.findUnique({
+          where: { tokenHash: userTokenHash },
+          select: {
+            userId: true,
+            createdAt: true,
+            expiresAt: true,
+            activeWorkspace: { select: { id: true, name: true, archivedAt: true } },
+          },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  const now = Date.now();
+  const validAdmin = adminRow && adminRow.expiresAt.getTime() > now ? adminRow : null;
+  const validUser = userRow && userRow.expiresAt.getTime() > now ? userRow : null;
+
+  if (!validAdmin && !validUser) return null;
+
+  // If both cookies are ever presented simultaneously, prefer the more recently created session.
+  const useUser = Boolean(
+    validUser &&
+    (!validAdmin || (validUser.createdAt?.getTime() ?? 0) >= (validAdmin.createdAt?.getTime() ?? 0)),
+  );
+
+  if (!useUser && validAdmin && adminTokenHash) {
+    const chosen = validAdmin.activeWorkspace;
+    const active = chosen && !chosen.archivedAt && (chosen.legacyKey === "legacy" || chosen.adminOwnerId === validAdmin.adminId)
+      ? chosen : { id: LEGACY_WORKSPACE_ID, name: "ชุดงานเดิม" };
+    return { kind: "admin", tokenHash: adminTokenHash, adminId: validAdmin.adminId, active };
   }
 
-  const userTokenHash = requestUserTokenHash?.(req);
-  if (!userTokenHash) return null;
+  if (!validUser || !userTokenHash) return null;
 
-  const userSession = await root.userSession.findUnique({
-    where: { tokenHash: userTokenHash },
-    select: {
-      userId: true,
-      expiresAt: true,
-      activeWorkspace: { select: { id: true, name: true, archivedAt: true } },
-    },
-  });
-  if (!userSession || userSession.expiresAt.getTime() <= Date.now()) return null;
-
-  const chosen = userSession.activeWorkspace;
+  const chosen = validUser.activeWorkspace;
   if (!chosen || chosen.archivedAt) {
-    return { kind: "user", tokenHash: userTokenHash, userId: userSession.userId, active: null, role: null, teacherId: null };
+    return { kind: "user", tokenHash: userTokenHash, userId: validUser.userId, active: null, role: null, teacherId: null };
   }
 
   const [member, teacherAccount] = await Promise.all([
     root.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId: chosen.id, userId: userSession.userId } },
+      where: { workspaceId_userId: { workspaceId: chosen.id, userId: validUser.userId } },
       select: { role: true },
     }),
     root.teacherAccount.findUnique({
-      where: { workspaceId_userId: { workspaceId: chosen.id, userId: userSession.userId } },
+      where: { workspaceId_userId: { workspaceId: chosen.id, userId: validUser.userId } },
       select: { teacherId: true },
     }),
   ]);
@@ -79,7 +110,7 @@ export async function getAuthenticatedSession(req: SessionCookies): Promise<Admi
   return {
     kind: "user",
     tokenHash: userTokenHash,
-    userId: userSession.userId,
+    userId: validUser.userId,
     active: role ? { id: chosen.id, name: chosen.name } : null,
     role,
     teacherId: teacherAccount?.teacherId ?? null,

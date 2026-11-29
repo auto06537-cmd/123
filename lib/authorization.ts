@@ -9,14 +9,16 @@ export type WorkspaceRole = WorkspaceMemberRole | "TEACHER" | "LEGACY_ADMIN";
 export type WorkspacePermission =
   | "workspace:manage"
   | "workspace:write"
+  | "workspace:read_draft"
   | "workspace:read"
   | "teacher:read_own";
 
 // Admin/member workspace permissions are kept separate from teacher self-service (`teacher:read_own`).
+// Viewer cannot write or read draft timetables/management APIs until published versions exist in Phase 6.
 const ROLE_PERMISSIONS: Record<WorkspaceRole, ReadonlySet<WorkspacePermission>> = {
-  LEGACY_ADMIN: new Set(["workspace:manage", "workspace:write", "workspace:read"]),
-  OWNER: new Set(["workspace:manage", "workspace:write", "workspace:read"]),
-  EDITOR: new Set(["workspace:write", "workspace:read"]),
+  LEGACY_ADMIN: new Set(["workspace:manage", "workspace:write", "workspace:read_draft", "workspace:read"]),
+  OWNER: new Set(["workspace:manage", "workspace:write", "workspace:read_draft", "workspace:read"]),
+  EDITOR: new Set(["workspace:write", "workspace:read_draft", "workspace:read"]),
   VIEWER: new Set(["workspace:read"]),
   TEACHER: new Set(["teacher:read_own"]),
 };
@@ -206,7 +208,7 @@ export async function authorizeWorkspaceAccess(
 
 export async function resolveBusinessWorkspace(req: NextRequest) {
   const method = req.method ?? "GET";
-  const permission: WorkspacePermission = method === "GET" || method === "HEAD" ? "workspace:read" : "workspace:write";
+  const permission: WorkspacePermission = method === "GET" || method === "HEAD" ? "workspace:read_draft" : "workspace:write";
   const result = await authorizeWorkspaceAccess(req, permission);
   if (!result.ok) {
     return { error: result.error } as const;

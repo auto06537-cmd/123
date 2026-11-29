@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { createAdminSession, getAppOrigin, setAdminSessionCookie } from "@/lib/auth";
+import { createAdminSession, getAppOrigin, revokeUserSession, setAdminSessionCookie, setUserSessionCookie } from "@/lib/auth";
 
 // A bcrypt-shaped fallback keeps the comparison cost for unknown usernames.
 const fallbackHash = "$2b$10$zYXwVuTsRqPoNmLkJiHgF.sGvDy4BXEEz0EnC7FVeyb7pW2EQueiO";
@@ -41,8 +41,10 @@ export async function POST(req: NextRequest) {
       return reply({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" }, 401);
     }
     const session = await createAdminSession(admin.id, req);
+    await revokeUserSession(req);
     const response = reply({ ok: true }, 200);
     setAdminSessionCookie(response, origin, session.token, session.expiresAt);
+    setUserSessionCookie(response, origin, "", new Date(0));
     return response;
   } catch {
     return reply({ error: "ตรวจสอบการเข้าสู่ระบบไม่ได้ในขณะนี้" }, 500);

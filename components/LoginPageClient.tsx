@@ -3,7 +3,15 @@
 import { useState, type FormEvent } from "react";
 import DevelopmentPreview from "@/components/DevelopmentPreview";
 
-export default function LoginPageClient({ previewEnabled }: { previewEnabled: boolean }) {
+export default function LoginPageClient({
+  previewEnabled,
+  googleEnabled = false,
+  nextPath,
+}: {
+  previewEnabled: boolean;
+  googleEnabled?: boolean;
+  nextPath?: string;
+}) {
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<{ message: string; ok: boolean } | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -66,6 +74,22 @@ export default function LoginPageClient({ previewEnabled }: { previewEnabled: bo
           </p>
         )}
       </form>
+
+      <div className="mt-6 border-t border-gray-100 pt-5">
+        <p className="mb-3 text-sm font-medium text-gray-700">เข้าสู่ระบบสำหรับสมาชิกและครูด้วย Google</p>
+        {googleEnabled ? (
+          <a
+            href={nextPath ? `/api/auth/google/start?next=${encodeURIComponent(nextPath)}` : "/api/auth/google/start"}
+            className="block w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-center text-sm font-medium text-gray-800 hover:bg-gray-50"
+          >
+            เข้าสู่ระบบด้วย Google
+          </a>
+        ) : (
+          <p className="text-xs text-gray-500">
+            Google Sign-In ยังไม่เปิดใช้งานในสภาพแวดล้อมนี้ (ต้องตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET)
+          </p>
+        )}
+      </div>
 
       {previewEnabled && (
         <div className="mt-6 border-t border-gray-100 pt-5">

@@ -60,3 +60,69 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - การสลับใช้ `authorizeWorkspaceAccess` แทน `denyUnlessAdmin` ใน API ธุรกิจแต่ละกลุ่ม และหน้า UI จัดการสมาชิก/คำเชิญ/ผูกบัญชีครู
 - การจำกัดให้ครูเห็นเฉพาะ "ฉบับเผยแพร่" (Phase 6) และการมอบสิทธิ์ Owner ของชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
 
+## จุดตรวจ A — Google Sign-In และเซสชัน
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `.env.example`: เพิ่มชื่อตัวแปรและค่าตัวอย่าง `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (ไม่เพิ่ม dependency ภายนอกใหม่ ใช้ `node:crypto` + `fetch` ใน Node.js 20+ ตามเอกสารทางการ Google OpenID Connect: https://developers.google.com/identity/openid-connect/openid-connect)
+- `lib/google-oidc.ts`: รองรับ Authorization Code + PKCE (`S256`), ตรวจ `state` และ `nonce` ด้วย `timingSafeEqual`, ตรวจลายเซ็น `RS256` ผ่าน Google JWKS, ตรวจ `iss`, `aud`, `exp`, `iat`, `email_verified === true`, ใช้ `sub` เป็นตัวตนหลักใน `UserAccount` (เปลี่ยนอีเมลแต่ `sub` เดิมจะอัปเดตแถวเดิมไม่สร้างบัญชีใหม่) และกรอง redirect ภายในเว็บเท่านั้น (`sanitizeInternalRedirect`)
+- `app/api/auth/google/start/route.ts` และ `app/api/auth/google/callback/route.ts`: เปิดทางเข้า OIDC, เก็บ flow state ในคุกกี้ `google_oidc_flow` แบบ `HttpOnly`/`SameSite=Lax` อายุ 10 นาที และล้างทิ้งเมื่อ callback, สร้าง `UserSession` เฉพาะหลังยืนยันตัวตนผ่าน, เพิกถอน `admin_session` เดิมเมื่อล็อกอิน Google และไม่มอบ Owner ชุด `legacy` อัตโนมัติ
+- `app/api/auth/login/route.ts`, `app/api/auth/logout/route.ts`, `lib/workspace-session.ts`: เมื่อ Admin ล็อกอินสำเร็จจะเพิกถอน `user_session` เดิม, `logout` เพิกถอนทั้ง `admin_session` และ `user_session`, และหากมีทั้งสองคุกกี้พร้อมกัน `getAuthenticatedSession` จะเลือกเซสชันที่สร้างล่าสุด
+- `app/login/page.tsx`, `components/LoginPageClient.tsx`, `app/(admin)/layout.tsx`: เพิ่มปุ่ม "เข้าสู่ระบบด้วย Google" บนหน้า Login โดยคงฟอร์ม Admin เดิม และให้ `AdminLayout` รองรับ `getAuthenticatedSession`
+- `app/api/auth/google/route.test.cjs`: ทดสอบ start/callback/logout ด้วย RSA key pair จำลองและ SQLite จำลอง
+
+### การทดสอบและสถานะ
+- คำสั่งทดสอบ: `node --test app/api/auth/google/route.test.cjs` (ผ่าน 4/4) และ `npm run check` (ผ่านทั้งหมด **108/108** เทสต์, 0 fail)
+- **สถานะ Google Sign-In:**
+  - **ผ่าน Google จำลองแล้ว** (PKCE, state/nonce, ลายเซ็น JWKS, `iss`/`aud`/`exp`/`email_verified`, เปลี่ยนอีเมลด้วย `sub` เดิม, ปฏิเสธ external redirect, logout และ dual-session)
+  - **รอทดสอบบัญชีจริงใน staging** (ต้องตั้งค่า `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` ในสภาพแวดล้อมทดสอบ และลงทะเบียน Authorized Redirect URI เป็น `${APP_ORIGIN}/api/auth/google/callback` เช่น `http://localhost:3000/api/auth/google/callback` สำหรับเครื่องทดสอบ หรือ `https://<staging-host>/api/auth/google/callback` สำหรับ staging)
+
+### งานที่ยังค้างหลังจุดตรวจ A
+- จุดตรวจ B: หน้าจัดการสมาชิก/คำเชิญ และ API สมาชิก/คำเชิญ/การเลือกชุดงานสำหรับบัญชี Google
+- จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
+- ทดสอบบัญชี Google จริงใน staging เมื่อตั้งค่า OAuth Client แล้ว
+
+## จุดตรวจ B — สมาชิก คำเชิญ และการเลือกชุดงาน
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `lib/authorization.ts` และ `lib/authorization.test.cjs`: แยกสิทธิ์ `workspace:read_draft` ออกจาก `workspace:read` และให้ `resolveBusinessWorkspace` ใช้ `workspace:read_draft` (GET/HEAD) / `workspace:write` (method เขียน) เพื่อให้ Viewer เขียนไม่ได้และยังไม่สามารถเข้าถึงตารางร่างหรือ API จัดการข้อมูลได้จนกว่าจะมีฉบับเผยแพร่ใน Phase 6
+- `app/api/workspaces/route.ts`: รองรับทั้ง `admin_session` และ `user_session` โดยสมาชิกเห็นและเลือกได้เฉพาะชุดที่มีสิทธิ์, บัญชี Google ที่สร้างหรือคัดลอกชุดจะได้ `OWNER` ใน `WorkspaceMember` ในธุรกรรมเดียวกัน, สำเนาเริ่มโดยไม่มีสมาชิกหรือคำเชิญจากต้นฉบับ, และคงนโยบายลบถาวรเฉพาะชุดว่างที่เก็บเข้าคลังและยืนยันชื่อ
+- `app/api/workspaces/[id]/members/route.ts`: API ดูรายชื่อสมาชิก/คำเชิญ เปลี่ยนบทบาท และถอนสมาชิก (ใช้ `authorizeWorkspaceAccess(..., "workspace:manage")`, รักษา Owner คนสุดท้ายไว้ไม่ให้ลดสิทธิ์หรือถอนได้, และล้าง `UserSession.activeWorkspaceId` ทันทีเมื่อถอนสมาชิก)
+- `app/api/workspaces/[id]/invitations/route.ts`: API สร้างคำเชิญแบบสุ่ม token (เก็บเฉพาะ SHA-256 `tokenHash`, กำหนดอายุ, คืนลิงก์ให้ Owner คัดลอกไปส่งเอง) และถอนคำเชิญ (`REVOKED`)
+- `app/api/invitations/accept/route.ts`: API รับคำเชิญในธุรกรรมเดียว ตรวจอีเมลที่ Google ยืนยันแล้ว, ตรวจวันหมดอายุ/สถานะ, ใช้ conditional atomic update กันการรับคำเชิญซ้ำพร้อมกัน, และเพิ่มสมาชิกพร้อมตั้งชุดงานที่เปิดอยู่
+- `app/(admin)/workspaces/page.tsx`, `app/invitations/accept/page.tsx`, `components/AcceptInvitationClient.tsx`: UI จัดการสมาชิก/สร้างและคัดลอกลิงก์คำเชิญ/ถอนสมาชิก และหน้ารับคำเชิญ
+- `app/api/workspaces/members-invitations.test.cjs` และ `app/api/auth/login/route.test.cjs`: ทดสอบครบทุกเกณฑ์ผ่านของจุดตรวจ B และขยายตัวตรวจ auth guard ให้ครอบคลุมเส้นทางใหม่ทั้งหมด
+
+### การทดสอบและผลลัพธ์จริง
+- `node --test app/api/workspaces/members-invitations.test.cjs`: ผ่าน 2/2 (สร้าง/คัดลอกได้ Owner ในธุรกรรมเดียว, สำเนาไม่พาสมาชิก/คำเชิญ, A/B แยกข้อมูลกัน, อีเมลไม่ตรง/หมดอายุ/ถูกถอน/ใช้ซ้ำถูกปฏิเสธ, รับพร้อมกันสำเร็จครั้งเดียว, Editor/Viewer จัดการสมาชิกไม่ได้, ถอนสมาชิกแล้วหมดสิทธิ์ทันที, รักษา Owner คนสุดท้าย)
+- `npm run check`: ผ่านทั้งหมด **110/110** เทสต์ (0 fail)
+
+### งานที่ยังค้างหลังจุดตรวจ B
+- จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
+- ทดสอบบัญชี Google จริงใน staging และการมอบ Owner ชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
+
+## จุดตรวจ C — ผูกบัญชีครู (`TeacherAccount`)
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `app/api/workspaces/[id]/teacher-accounts/route.ts`: API `GET`/`POST`/`DELETE` สำหรับผู้มีสิทธิ์ (`authorizeWorkspaceAccess(..., "workspace:manage")`) ผูกหรือยกเลิกการผูก `UserAccount` ที่ยืนยันแล้ว (ด้วย `userId` หรือ `email` เท่านั้น ห้ามจับคู่จากชื่ออย่างเดียว) กับ `Teacher` เดิมใน Workspace เดียวกัน ปฏิเสธการผูกข้ามชุด (404) และการผูกซ้ำ (409) และล้าง `UserSession.activeWorkspaceId` หากผู้ถูกยกเลิกไม่ได้เป็นสมาชิกอื่นของชุดนั้น
+- `app/(admin)/workspaces/page.tsx`: เพิ่มส่วน "ผูกบัญชีครู (TeacherAccount)" ในแผงจัดการชุดงาน ให้เลือกครูเดิมในชุดและระบุอีเมลบัญชี Google ที่ยืนยันแล้ว พร้อมปุ่มยกเลิกการผูก
+- `app/api/workspaces/teacher-accounts.test.cjs`: ทดสอบการผูก/ยกเลิกการผูกบัญชีครู, การปฏิเสธผูกข้ามชุด/ผูกซ้ำ/จับคู่จากชื่อ, สิทธิ์ `teacher:read_own` ที่หายไปทันทีหลังยกเลิกการผูก, การบล็อกบัญชีครูและ Viewer จาก `resolveBusinessWorkspace` (403), และการที่ Admin เดิมยังเปิด `/api/teacher-schedule` ผ่าน guard เดิมได้
+
+### การทดสอบและผลลัพธ์จริง
+- `node --test app/api/workspaces/teacher-accounts.test.cjs`: ผ่าน 2/2
+- `npm run check`: ผ่านทั้งหมด **112/112** เทสต์ (0 fail)
+
+### จุดเชื่อมสิทธิ์ในไฟล์ที่เว้นให้ Codex (ไม่ได้แก้ไขใน branch นี้)
+- `app/api/generate/route.ts` และ `app/api/generate-all/route.ts`: ปัจจุบันเรียก `denyUnlessAdmin(req)` ก่อน `resolveBusinessWorkspace(req)` เมื่อพร้อมเปิดให้บัญชี Google บทบาท `OWNER`/`EDITOR` สั่งจัดตารางได้ ให้สลับมาใช้ `authorizeWorkspaceAccess(req, "workspace:write")` แทน `denyUnlessAdmin` + `resolveBusinessWorkspace` และเพิ่มเทสต์ยืนยันว่า `EDITOR`/`OWNER`/`LEGACY_ADMIN` สั่งจัดตารางได้ ส่วน `VIEWER`/`TEACHER` ได้ 403
+- `lib/scheduler.ts` และ `app/(admin)/schedules/page.tsx`: ไม่ต้องแก้สิทธิ์ใน `lib/scheduler.ts` เพราะรับ `WorkspaceQueries` ที่จำกัดขอบเขตแล้ว ส่วน `app/(admin)/schedules/page.tsx` ใช้ `workspaceFetch` ส่งหัว `x-timetable-workspace` อยู่แล้ว คงไว้รอรวมกับวงจร Draft/Publish ใน Phase 6
+
+### งานที่ยังค้างเพื่อตรวจรับและขั้นถัดไป
+- ทดสอบ Google Sign-In ด้วยบัญชีจริงใน staging หลังตั้งค่า `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` และลงทะเบียน Authorized Redirect URI `${APP_ORIGIN}/api/auth/google/callback`
+- การมอบสิทธิ์ Owner ของชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
+- การสลับใช้ `authorizeWorkspaceAccess` แทน `denyUnlessAdmin` ใน API ธุรกิจที่เหลือ (รวม `generate` และ `generate-all` ที่เว้นไว้ให้ Codex) และการเปิดให้ครูดูตารางเฉพาะฉบับเผยแพร่ใน Phase 6
+
+## ตรวจรับก่อนรวม Phase 4 — 29 พฤศจิกายน 2569
+
+- ทดลองรวม commit Phase 4 `a589793` กับจุดตรวจ Phase 6 `c2140cd` ในสำเนาแยก เก็บการตรวจสิทธิ์ Viewer และ migration ปฏิทินโรงเรียนไว้ในเทสต์รวม
+- เอาฟิลด์ปฏิทินสามตัวที่ประกาศเกินออกจากโมเดล `Workspace` ใน Prisma ฟิลด์ยังอยู่ที่ `ClassGroup` ตรงกับ migration เดิม Prisma ตรวจแล้วไม่มีส่วนต่าง
+- `npm run check` ผ่าน 125/125 และ production build ผ่าน บน Microsoft Edge ใช้ Google จำลองสลับ A → B แล้วหน้าแสดงเฉพาะชุดงานของ B API ของ B คืน 200 และเซสชันเก่าของ A คืน 401
+- การตรวจ Google บัญชีจริงบน staging และการเชื่อมตารางเผยแพร่ให้ครูยังเป็นงานถัดไป
