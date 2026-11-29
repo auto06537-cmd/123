@@ -1,0 +1,12 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import PublishedTimetableClient from "@/components/PublishedTimetableClient";
+import { getAuthenticatedSession } from "@/lib/workspace-session";
+
+export default async function PublishedTimetablePage() {
+  const session = await getAuthenticatedSession({ cookies: cookies() });
+  if (!session) redirect("/login");
+  if (!session.active) redirect("/workspaces");
+  const teacherOnly = session.kind === "user" && session.role === "TEACHER";
+  return <PublishedTimetableClient key={session.active.id} teacherOnly={teacherOnly} />;
+}
