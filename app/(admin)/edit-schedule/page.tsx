@@ -15,6 +15,12 @@ interface Schedule {
 }
 interface Issue { type: "error" | "warning"; message: string; detail?: string; }
 
+const PUBLICATION_BLOCKERS: Record<string, string> = {
+  EMPTY_TIMETABLE: "ยังไม่มีคาบในตาราง",
+  VALIDATION_ERRORS: "พบข้อผิดพลาดในตาราง",
+  MISSING_PERIODS: "จำนวนคาบยังไม่ครบ",
+};
+
 const DAYS = ["", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์"];
 const COLORS = [
   "bg-indigo-50 text-indigo-800 border-indigo-100",
@@ -35,6 +41,7 @@ export default function EditSchedulePage() {
   const [validating, setValidating] = useState(false);
   const [missingPeriods, setMissingPeriods] = useState<number | null>(null);
   const [validationError, setValidationError] = useState("");
+  const [publicationCheck, setPublicationCheck] = useState<{ ready: boolean; blockers: string[] } | null>(null);
   const validationRun = useRef(0);
   const [dragging, setDragging] = useState<Schedule | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -64,21 +71,29 @@ export default function EditSchedulePage() {
     validationRun.current++;
     setIssues([]);
     setMissingPeriods(null);
+    setPublicationCheck(null);
     setValidationError("");
     setValidating(false);
   };
 
-  const validate = async () => {
+  const validate = async (wholeWorkspace: boolean) => {
     clearValidation();
     const run = validationRun.current;
     setValidating(true);
     try {
-      const res = await workspaceFetch(`/api/validate${selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
+      const res = await workspaceFetch(`/api/validate${!wholeWorkspace && selectedGroup ? `?classGroupId=${selectedGroup}` : ""}`);
       const data = await res.json();
       if (!res.ok || !Array.isArray(data.issues) || !Number.isSafeInteger(data.missingPeriods)) {
         throw new Error("Invalid validation response");
       }
       if (run !== validationRun.current) return;
+      if (wholeWorkspace) {
+        const readiness = data.publicationReadiness;
+        if (typeof readiness?.ready !== "boolean" || !Array.isArray(readiness.blockers)) {
+          throw new Error("Invalid publication readiness response");
+        }
+        setPublicationCheck(readiness);
+      }
       setIssues(data.issues);
       setMissingPeriods(data.missingPeriods);
     } catch {
@@ -159,11 +174,31 @@ export default function EditSchedulePage() {
           <h1 className="text-2xl font-semibold text-gray-800">แก้ตารางด้วยมือ</h1>
           <p className="text-gray-500 text-sm mt-1">ลากคาบเพื่อย้าย คลิกเพื่อเปลี่ยนห้อง หรือลบคาบ</p>
         </div>
-        <button onClick={validate} disabled={validating}
-          className="px-4 py-2 bg-amber-500 text-white text-sm rounded-lg hover:bg-amber-600 disabled:opacity-40 transition-colors">
-          {validating ? "กำลังตรวจ..." : "🔍 ตรวจสอบตาราง"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => validate(false)} disabled={!selectedGroup || validating}
+            className="px-4 py-2 bg-amber-500 text-white text-sm rounded-lg hover:bg-amber-600 disabled:opacity-40">
+            ตรวจกลุ่มที่เลือก
+          </button>
+          <button onClick={() => validate(true)} disabled={validating}
+            className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40">
+            ตรวจก่อนเผยแพร่ทั้งชุดงาน
+          </button>
+        </div>
       </div>
+
+      {validating && <p role="status" className="mb-5 text-sm text-gray-700">กำลังตรวจตาราง...</p>}
+      {publicationCheck && (
+        <div role="status" className="mb-5 rounded-lg border border-gray-200 bg-white p-4 text-sm">
+          <p className="font-medium text-gray-800">
+            {publicationCheck.ready ? "ผลตรวจทั้งชุดงานผ่านเกณฑ์เบื้องต้น" : "ชุดงานยังไม่พร้อมเผยแพร่"}
+          </p>
+          {publicationCheck.blockers.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-gray-700">
+              {publicationCheck.blockers.map(code => <li key={code}>{PUBLICATION_BLOCKERS[code] ?? "กรุณาดูรายละเอียดผลตรวจ"}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* Validate results */}
       {issues.length > 0 && (
@@ -194,12 +229,12 @@ export default function EditSchedulePage() {
             {missingPeriods !== null && missingPeriods > 0 && (
         <p className="mb-5 text-sm font-medium text-amber-800">จำนวนคาบยังไม่ครบ · ขาดรวม {missingPeriods} คาบ</p>
       )}
-      {missingPeriods === 0 && issues.length === 0 && (
+      {!publicationCheck && missingPeriods === 0 && issues.length === 0 && (
         <p role="status" className="mb-5 text-sm text-emerald-700">ตรวจแล้ว คาบครบและไม่มีข้อผิดพลาด</p>
       )}
       {validationError && <p role="alert" className="mb-5 text-sm text-red-700">{validationError}</p>}
       {missingPeriods === null && !validationError && !validating && (
-        <div className="mb-5 text-xs text-gray-400">กด "ตรวจสอบตาราง" เพื่อตรวจหาความผิดพลาด</div>
+        <div className="mb-5 text-xs text-gray-400">เลือกตรวจเฉพาะกลุ่ม หรือตรวจความพร้อมทั้งชุดงาน</div>
       )}
 
       {/* Tabs */}

@@ -51,6 +51,7 @@ function fixture(schedules, classGroups = groups, subjects = [subject]) {
     },
   };
   bindings.resolveBusinessWorkspace = async () => ({ prisma: bindings.prisma, workspaceId: 1 });
+  bindings.validateTimetable = load("validation.ts", bindings, "validateTimetable");
   const get = load("route.ts", bindings, "GET");
   return {
     get: query => get({ url: `https://timetable.example/api/validate${query}` }),
@@ -151,4 +152,34 @@ test("reports stored lessons on a weekly closure rather than rewriting them", as
   const configured = groups.map(group => group.id === 1 ? { ...group, closedWeekdays: 1 } : group);
   const result = await fixture([lesson(groups[0], 1)], configured).get("?classGroupId=1");
   assert.equal(result.issues.find(item => item.code === "GROUP_CALENDAR_CONFLICT").type, "error");
+});
+
+test("publication readiness uses the whole workspace and distinguishes empty and incomplete timetables", async () => {
+  const first = lesson(groups[0], 1, [groups[1]]);
+  const second = lesson(groups[0], 2, [groups[1]]);
+  const classGroups = groups.slice(0, 2);
+  const empty = await fixture([], classGroups, []).get("");
+  assert.equal(empty.complete, true);
+  assert.equal(empty.publicationReadiness.ready, false);
+  assert.deepEqual(Array.from(empty.publicationReadiness.blockers), ["EMPTY_TIMETABLE"]);
+
+  const incomplete = await fixture([first], classGroups).get("");
+  assert.equal(incomplete.publicationReadiness.ready, false);
+  assert.deepEqual(Array.from(incomplete.publicationReadiness.blockers), ["MISSING_PERIODS"]);
+
+  const completed = fixture([first, second], classGroups);
+  const workspace = await completed.get("");
+  assert.equal(workspace.publicationReadiness.ready, true);
+  assert.equal(workspace.publicationReadiness.blockers.length, 0);
+  assert.equal("publicationReadiness" in await completed.get("?classGroupId=1"), false);
+});
+
+test("publication readiness blocks conflicting timetables even when required periods are complete", async () => {
+  const first = lesson(groups[0], 1, [groups[1]]);
+  const second = lesson(groups[0], 2, [groups[1]]);
+  const conflicting = lesson(groups[1], 1);
+  const result = await fixture([first, second, conflicting], groups.slice(0, 2)).get("");
+  assert.equal(result.complete, true);
+  assert.equal(result.publicationReadiness.ready, false);
+  assert.deepEqual(Array.from(result.publicationReadiness.blockers), ["VALIDATION_ERRORS"]);
 });
