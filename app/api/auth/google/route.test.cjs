@@ -154,6 +154,7 @@ async function setupGoogleHarness(t) {
 
   const startRoute = transpile("app/api/auth/google/start/route.ts", {
     "next/server": nextServer,
+    "@/lib/auth": auth,
     "@/lib/google-oidc": googleOidc,
   });
   const callbackRoute = transpile("app/api/auth/google/callback/route.ts", {
@@ -202,6 +203,7 @@ async function setupGoogleHarness(t) {
     auth,
     googleOidc,
     wsSession: wsExports,
+    authz: authzExports,
     startRoute,
     callbackRoute,
     logoutRoute,
@@ -394,4 +396,114 @@ test("when both admin_session and user_session cookies are sent, getAuthenticate
   const latestIsAdmin = await h.wsSession.getAuthenticatedSession(req);
   assert.equal(latestIsAdmin.kind, "admin");
   assert.equal(latestIsAdmin.adminId, 1);
+});
+
+test("switching Google login from account A to account B revokes A's browser session and activates B", async t => {
+  const h = await setupGoogleHarness(t);
+
+  // Seed accounts A and B with separate workspaces.
+  const userA = await h.root.userAccount.create({
+    data: { googleSubject: "sub-account-a", email: "account-a@school.test", displayName: "Account A" },
+  });
+  const userB = await h.root.userAccount.create({
+    data: { googleSubject: "sub-account-b", email: "account-b@school.test", displayName: "Account B" },
+  });
+  const wsA = await h.root.workspace.create({ data: { name: "ชุดงาน A", createdBy: userA.id } });
+  const wsB = await h.root.workspace.create({ data: { name: "ชุดงาน B", createdBy: userB.id } });
+  await h.root.workspaceMember.createMany({
+    data: [
+      { workspaceId: wsA.id, userId: userA.id, role: "OWNER" },
+      { workspaceId: wsB.id, userId: userB.id, role: "OWNER" },
+    ],
+  });
+
+  // Another device for account A should remain untouched when this browser switches accounts.
+  const otherDeviceA = await h.auth.createUserSession(userA.id, h.makeReq("/"), wsA.id);
+
+  // 1. Login as account A on this browser.
+  const startA = await h.startRoute.GET(h.makeReq("/api/auth/google/start"));
+  const flowARaw = startA.cookieValues.get("google_oidc_flow").value;
+  const flowA = h.googleOidc.decodeOidcFlowCookie(flowARaw);
+  h.setTokenResponse(h.makeIdToken({ nonce: flowA.nonce, sub: userA.googleSubject, email: userA.email, name: "Account A" }));
+  const cbA = await h.callbackRoute.GET(
+    h.makeReq(`/api/auth/google/callback?code=code-a&state=${encodeURIComponent(flowA.state)}`, {
+      cookies: { google_oidc_flow: flowARaw },
+    }),
+  );
+  assert.equal(cbA.status, 302);
+  const tokenA = cbA.cookieValues.get("user_session").value;
+  assert.equal((await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: tokenA } }))).userId, userA.id);
+  const accessA = await h.authz.authorizeWorkspaceAccess(
+    h.makeReq("/", { cookies: { user_session: tokenA }, headers: { "x-timetable-workspace": String(wsA.id) } }),
+    "workspace:read",
+  );
+  assert.equal(accessA.ok, true);
+  assert.equal(accessA.actorId, userA.id);
+
+  // 2. Switch login on the same browser from A to B (tokenA present on /start and /callback).
+  const startB = await h.startRoute.GET(
+    h.makeReq("/api/auth/google/start", { cookies: { user_session: tokenA } }),
+  );
+  const flowBRaw = startB.cookieValues.get("google_oidc_flow").value;
+  const flowB = h.googleOidc.decodeOidcFlowCookie(flowBRaw);
+  assert.equal(flowB.previousUserTokenHash, createHash("sha256").update(tokenA).digest("hex"));
+
+  h.setTokenResponse(h.makeIdToken({ nonce: flowB.nonce, sub: userB.googleSubject, email: userB.email, name: "Account B" }));
+  const cbB = await h.callbackRoute.GET(
+    h.makeReq(`/api/auth/google/callback?code=code-b&state=${encodeURIComponent(flowB.state)}`, {
+      cookies: { google_oidc_flow: flowBRaw, user_session: tokenA },
+    }),
+  );
+  assert.equal(cbB.status, 302);
+  const tokenB = cbB.cookieValues.get("user_session").value;
+  assert.notEqual(tokenB, tokenA);
+
+  // Old session of A is revoked and rejected (null / 401); B's new session works and stays isolated from wsA.
+  assert.equal(await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: tokenA } })), null);
+  const oldADenied = await h.authz.authorizeWorkspaceAccess(
+    h.makeReq("/", { cookies: { user_session: tokenA }, headers: { "x-timetable-workspace": String(wsA.id) } }),
+    "workspace:read",
+  );
+  assert.equal(oldADenied.ok, false);
+  assert.equal(oldADenied.error.status, 401);
+
+  assert.equal((await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: tokenB } }))).userId, userB.id);
+  const accessB = await h.authz.authorizeWorkspaceAccess(
+    h.makeReq("/", { cookies: { user_session: tokenB }, headers: { "x-timetable-workspace": String(wsB.id) } }),
+    "workspace:read",
+  );
+  assert.equal(accessB.ok, true);
+  assert.equal(accessB.actorId, userB.id);
+
+  const bOnWsA = await h.authz.authorizeWorkspaceAccess(
+    h.makeReq("/", { cookies: { user_session: tokenB }, headers: { "x-timetable-workspace": String(wsA.id) } }),
+    "workspace:read",
+    { workspaceId: wsA.id },
+  );
+  assert.equal(bOnWsA.ok, false);
+  assert.equal(bOnWsA.error.status, 403);
+
+  // Account A's separate browser/device session is still valid.
+  assert.equal(
+    (await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: otherDeviceA.token } }))).userId,
+    userA.id,
+  );
+
+  // 3. Even if the prior user_session cookie was only sent on /start and omitted on /callback,
+  // switching back from B to A still revokes B's prior browser session via flow.previousUserTokenHash.
+  const startA2 = await h.startRoute.GET(
+    h.makeReq("/api/auth/google/start", { cookies: { user_session: tokenB } }),
+  );
+  const flowA2Raw = startA2.cookieValues.get("google_oidc_flow").value;
+  const flowA2 = h.googleOidc.decodeOidcFlowCookie(flowA2Raw);
+  h.setTokenResponse(h.makeIdToken({ nonce: flowA2.nonce, sub: userA.googleSubject, email: userA.email, name: "Account A" }));
+  const cbA2 = await h.callbackRoute.GET(
+    h.makeReq(`/api/auth/google/callback?code=code-a2&state=${encodeURIComponent(flowA2.state)}`, {
+      cookies: { google_oidc_flow: flowA2Raw },
+    }),
+  );
+  assert.equal(cbA2.status, 302);
+  const tokenA2 = cbA2.cookieValues.get("user_session").value;
+  assert.equal(await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: tokenB } })), null);
+  assert.equal((await h.auth.readUserSession(h.makeReq("/", { cookies: { user_session: tokenA2 } }))).userId, userA.id);
 });

@@ -79,14 +79,31 @@ export function setAdminSessionCookie(response: NextResponse, origin: URL, value
   });
 }
 
-export async function createUserSession(userId: number, req: SessionRequest, activeWorkspaceId?: number | null) {
-  const previousHash = requestUserTokenHash(req);
+export async function createUserSession(
+  userId: number,
+  req: SessionRequest,
+  activeWorkspaceId?: number | null,
+  options?: { revokeUserTokenHashes?: Array<string | null | undefined>; revokeAdminSession?: boolean },
+) {
+  const userHashesToRevoke = new Set<string>();
+  const currentUserHash = requestUserTokenHash(req);
+  if (currentUserHash) userHashesToRevoke.add(currentUserHash);
+  for (const hash of options?.revokeUserTokenHashes ?? []) {
+    if (hash) userHashesToRevoke.add(hash);
+  }
+  const adminHashToRevoke = options?.revokeAdminSession ? requestTokenHash(req) : null;
+
   const token = randomBytes(32).toString("base64url");
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + sessionLifetimeMs);
 
   await prisma.$transaction(async (tx) => {
-    if (previousHash) await tx.userSession.deleteMany({ where: { tokenHash: previousHash } });
+    if (userHashesToRevoke.size > 0) {
+      await tx.userSession.deleteMany({ where: { tokenHash: { in: Array.from(userHashesToRevoke) } } });
+    }
+    if (adminHashToRevoke) {
+      await tx.adminSession.deleteMany({ where: { tokenHash: adminHashToRevoke } });
+    }
     await tx.userSession.create({
       data: {
         userId,

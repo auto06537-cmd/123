@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requestUserTokenHash } from "@/lib/auth";
 import {
   buildGoogleAuthUrl,
   createOidcFlowState,
@@ -31,7 +32,8 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { flow, codeChallenge } = createOidcFlowState(redirectTo);
+  const previousUserTokenHash = requestUserTokenHash(req);
+  const { flow, codeChallenge } = createOidcFlowState(redirectTo, Date.now(), previousUserTokenHash);
   const authUrl = buildGoogleAuthUrl({
     clientId: config.clientId,
     redirectUri: config.redirectUri,

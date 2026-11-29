@@ -32,6 +32,7 @@ export type GoogleOidcFlowState = {
   codeVerifier: string;
   redirectTo: string;
   issuedAt: number;
+  previousUserTokenHash?: string | null;
 };
 
 export type VerifiedGoogleIdentity = {
@@ -76,7 +77,11 @@ export function sanitizeInternalRedirect(next: string | null | undefined, origin
   }
 }
 
-export function createOidcFlowState(redirectTo: string, nowMs = Date.now()): {
+export function createOidcFlowState(
+  redirectTo: string,
+  nowMs = Date.now(),
+  previousUserTokenHash: string | null = null,
+): {
   flow: GoogleOidcFlowState;
   codeChallenge: string;
 } {
@@ -88,6 +93,7 @@ export function createOidcFlowState(redirectTo: string, nowMs = Date.now()): {
     codeVerifier,
     redirectTo,
     issuedAt: nowMs,
+    ...(previousUserTokenHash ? { previousUserTokenHash } : {}),
   };
   return { flow, codeChallenge };
 }
@@ -106,6 +112,13 @@ export function decodeOidcFlowCookie(raw: string | undefined, nowMs = Date.now()
       typeof parsed.codeVerifier !== "string" || !/^[A-Za-z0-9_-]{32,128}$/.test(parsed.codeVerifier) ||
       typeof parsed.redirectTo !== "string" ||
       typeof parsed.issuedAt !== "number" || !Number.isFinite(parsed.issuedAt)
+    ) {
+      return null;
+    }
+    if (
+      parsed.previousUserTokenHash !== undefined &&
+      parsed.previousUserTokenHash !== null &&
+      (typeof parsed.previousUserTokenHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.previousUserTokenHash))
     ) {
       return null;
     }

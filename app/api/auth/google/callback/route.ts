@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   createUserSession,
-  revokeAdminSession,
   setAdminSessionCookie,
   setUserSessionCookie,
 } from "@/lib/auth";
@@ -109,8 +108,10 @@ export async function GET(req: NextRequest) {
       select: { workspaceId: true },
     });
 
-    const session = await createUserSession(user.id, req, firstMember?.workspaceId ?? null);
-    await revokeAdminSession(req);
+    const session = await createUserSession(user.id, req, firstMember?.workspaceId ?? null, {
+      revokeUserTokenHashes: [flow.previousUserTokenHash],
+      revokeAdminSession: true,
+    });
 
     const response = NextResponse.redirect(new URL(safeRedirect, config.origin), {
       status: 302,
