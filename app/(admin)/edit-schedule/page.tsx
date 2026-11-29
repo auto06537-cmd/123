@@ -12,7 +12,7 @@ interface Schedule {
   room: { id: number; name: string };
   period: { id: number; periodNo: number };
   classGroup: { name: string };
-  teacherId: number | null;
+  teacher?: { name: string } | null;
   groups: { classGroup: { name: string } }[];
 }
 interface Issue { type: "error" | "warning"; message: string; detail?: string; }
@@ -50,28 +50,23 @@ export default function EditSchedulePage() {
   const [error, setError] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const [loadedGroup, setLoadedGroup] = useState<number | null>(null);
-  const [teachers, setTeachers] = useState<{ id: number; name: string }[]>([]);
+  const [hasLegacyTools, setHasLegacyTools] = useState(false);
   const [review, setReview] = useState<{ lesson: Schedule; target: MoveSlot } | null>(null);
-  const [moveError, setMoveError] = useState("");
-  const moving = useRef(false);
-  const [busy, setBusy] = useState(false);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.all(["classgroups", "periods", "rooms", "teachers"].map(async resource => {
-      const response = await workspaceFetch("/api/" + resource, { signal: controller.signal });
-      const list = await response.json();
-      if (!response.ok || !Array.isArray(list)) throw new Error(list.error ?? "โหลดข้อมูลตารางไม่ได้");
-      return list;
-    })).then(([g, p, r, t]) => {
+    void (async () => {
+      const response = await workspaceFetch("/api/schedules/replan/context", { signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "โหลดข้อมูลตารางไม่ได้");
       if (controller.signal.aborted) return;
-      setGroups(g);
-      setPeriods(p);
-      setRooms(r);
-      setTeachers(t);
-      setSelectedGroup(g[0]?.id ?? null);
-    }).catch(cause => {
+      setGroups(data.groups);
+      setPeriods(data.periods);
+      setRooms(data.rooms);
+      setHasLegacyTools(data.hasLegacyTools === true);
+      setSelectedGroup(data.groups[0]?.id ?? null);
+    })().catch(cause => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "โหลดข้อมูลตารางไม่ได้");
     });
     return () => controller.abort();
@@ -84,11 +79,11 @@ export default function EditSchedulePage() {
     setLoadedGroup(null);
     void (async () => {
       try {
-        const response = await workspaceFetch("/api/schedules?classGroupId=" + selectedGroup, { signal: controller.signal });
-        const list = await response.json();
-        if (!response.ok || !Array.isArray(list)) throw new Error(list.error ?? "โหลดตารางของกลุ่มนี้ไม่ได้");
+        const response = await workspaceFetch("/api/schedules/replan/context?classGroupId=" + selectedGroup, { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.schedules)) throw new Error(data.error ?? "โหลดตารางของกลุ่มนี้ไม่ได้");
         if (!controller.signal.aborted) {
-          setSchedules(list);
+          setSchedules(data.schedules);
           setLoadedGroup(selectedGroup);
         }
       } catch (cause) {
@@ -139,8 +134,8 @@ export default function EditSchedulePage() {
   });
 
   function openReview(lesson: Schedule, target = lessonSlot(lesson)) {
-    if (lesson.isLocked || moving.current) return;
-    setMoveError("");
+    if (lesson.isLocked) return;
+    setMsg("");
     setReview({ lesson, target });
   }
 
@@ -152,33 +147,16 @@ export default function EditSchedulePage() {
     openReview(lesson, { dayOfWeek, periodId, roomId: lesson.room.id });
   }
 
-  async function confirmMove(target: MoveSlot) {
-    if (!review || moving.current) return;
-    moving.current = true;
-    setBusy(true);
-    setMoveError("");
-    setMsg("");
-    try {
-      const response = await workspaceFetch("/api/schedules/" + review.lesson.id, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(target),
-      });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
-        throw new Error(result.error ?? "ไม่สามารถย้ายคาบได้ในขณะนี้");
-      }
-      setReview(null);
-      setLoadedGroup(null);
-      setScheduleRefresh(value => value + 1);
-      setMsg("✅ บันทึกการย้ายคาบในตารางที่กำลังแก้แล้ว");
-      clearValidation();
-    } catch (cause) {
-      setMoveError(cause instanceof Error ? cause.message : "ไม่สามารถย้ายคาบได้ในขณะนี้");
-    } finally {
-      moving.current = false;
-      setBusy(false);
-    }
+  function refreshSchedules() {
+    setLoadedGroup(null);
+    setScheduleRefresh(value => value + 1);
+    clearValidation();
+  }
+
+  function moveSaved(draftNumber?: number) {
+    setReview(null);
+    refreshSchedules();
+    setMsg(draftNumber === undefined ? "✅ บันทึกการย้ายคาบแล้ว" : "✅ บันทึกการย้ายคาบเป็นฉบับร่างที่ " + draftNumber);
   }
 
   async function deleteSlot(id: number) {
@@ -216,7 +194,7 @@ export default function EditSchedulePage() {
           <h1 className="text-2xl font-semibold text-gray-800">แก้ตารางด้วยมือ</h1>
           <p className="text-gray-500 text-sm mt-1">ลากคาบหรือเลือกย้าย/เปลี่ยนห้องเพื่อตรวจผลก่อนบันทึก</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {hasLegacyTools && <div className="flex flex-wrap gap-2">
           <button onClick={() => validate(false)} disabled={!selectedGroup || validating}
             className="px-4 py-2 bg-amber-500 text-white text-sm rounded-lg hover:bg-amber-600 disabled:opacity-40">
             ตรวจกลุ่มที่เลือก
@@ -225,7 +203,7 @@ export default function EditSchedulePage() {
             className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40">
             ตรวจก่อนเผยแพร่ทั้งชุดงาน
           </button>
-        </div>
+        </div>}
       </div>
 
       {validating && <p role="status" className="mb-5 text-sm text-gray-700">กำลังตรวจตาราง...</p>}
@@ -275,7 +253,7 @@ export default function EditSchedulePage() {
         <p role="status" className="mb-5 text-sm text-emerald-700">ตรวจแล้ว คาบครบและไม่มีข้อผิดพลาด</p>
       )}
       {validationError && <p role="alert" className="mb-5 text-sm text-red-700">{validationError}</p>}
-      {missingPeriods === null && !validationError && !validating && (
+      {hasLegacyTools && missingPeriods === null && !validationError && !validating && (
         <div className="mb-5 text-xs text-gray-400">เลือกตรวจเฉพาะกลุ่ม หรือตรวจความพร้อมทั้งชุดงาน</div>
       )}
 
@@ -364,8 +342,8 @@ export default function EditSchedulePage() {
                               <div className="flex justify-center gap-1.5 mt-1">
                                 <button onClick={() => openReview(cell)}
                                   className="text-[10px] underline opacity-60 hover:opacity-100">ย้าย/เปลี่ยนห้อง</button>
-                                <button onClick={() => deleteSlot(cell.id)}
-                                  className="text-[10px] underline opacity-60 hover:opacity-100 text-red-600">ลบ</button>
+                                {hasLegacyTools && <button onClick={() => deleteSlot(cell.id)}
+                                  className="text-[10px] underline opacity-60 hover:opacity-100 text-red-600">ลบ</button>}
                               </div>
                             )}
                           </div>
@@ -384,17 +362,17 @@ export default function EditSchedulePage() {
 
       {review && (
         <ScheduleMoveReview
+          scheduleId={review.lesson.id}
           subject={review.lesson.subject.name}
           groups={[...new Set([review.lesson.classGroup.name, ...review.lesson.groups.map(group => group.classGroup.name)])]}
-          teacher={teachers.find(teacher => teacher.id === review.lesson.teacherId)?.name}
+          teacher={review.lesson.teacher?.name}
           from={lessonSlot(review.lesson)}
           initialTarget={review.target}
           periods={teachPeriods}
           rooms={rooms}
-          busy={busy}
-          error={moveError}
           onCancel={() => setReview(null)}
-          onConfirm={confirmMove}
+          onSaved={moveSaved}
+          onRefresh={refreshSchedules}
         />
       )}
     </div>
