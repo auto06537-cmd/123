@@ -8,5 +8,11 @@ export default async function PublishedTimetablePage() {
   if (!session) redirect("/login");
   if (!session.active) redirect("/workspaces");
   const teacherOnly = session.kind === "user" && session.role === "TEACHER";
-  return <PublishedTimetableClient key={session.active.id} teacherOnly={teacherOnly} />;
+  return (
+    <PublishedTimetableClient
+      key={session.active.id}
+      teacherOnly={teacherOnly}
+      workspaceName={session.active.name}
+    />
+  );
 }

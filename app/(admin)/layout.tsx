@@ -13,9 +13,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const activeRole = session.kind === "admin" ? "LEGACY_ADMIN" : session.role;
 
   return (
-    <div className="flex min-h-screen flex-col md:flex-row" data-timetable-workspace={activeId}>
+    <div className="flex min-h-screen flex-col md:flex-row print:block print:min-h-0" data-timetable-workspace={activeId}>
       <Sidebar workspaceName={activeName} role={activeRole} />
-      <main className="min-w-0 flex-1 overflow-auto p-4 sm:p-8">{children}</main>
+      <main className="min-w-0 flex-1 overflow-auto p-4 sm:p-8 print:overflow-visible print:p-0">{children}</main>
     </div>
   );
 }

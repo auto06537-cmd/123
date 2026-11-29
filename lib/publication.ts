@@ -488,6 +488,84 @@ async function nextVersionNo(tx: TxClient, workspaceId: number): Promise<number>
   return (agg._max.versionNo ?? 0) + 1;
 }
 
+async function insertVersionEntriesInTx(
+  tx: TxClient,
+  workspaceId: number,
+  versionId: number,
+  entries: SnapshotEntryInput[],
+) {
+  if (entries.length === 0) return;
+
+  // Batch insert entries in chunks to eliminate N+1 Prisma round-trips while staying well under SQLite's bind parameter limit.
+  const ENTRY_CHUNK = 200;
+  for (let offset = 0; offset < entries.length; offset += ENTRY_CHUNK) {
+    const slice = entries.slice(offset, offset + ENTRY_CHUNK);
+    await tx.scheduleVersionEntry.createMany({
+      data: slice.map(entry => ({
+        workspaceId,
+        versionId,
+        dayOfWeek: entry.dayOfWeek,
+        isLocked: entry.isLocked,
+        periodId: entry.periodId,
+        periodNo: entry.periodNo,
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+        subjectId: entry.subjectId,
+        subjectCode: entry.subjectCode,
+        subjectName: entry.subjectName,
+        roomId: entry.roomId,
+        roomName: entry.roomName,
+        teacherId: entry.teacherId,
+        teacherCode: entry.teacherCode,
+        teacherName: entry.teacherName,
+        primaryClassGroupId: entry.primaryClassGroupId,
+        primaryClassGroupName: entry.primaryClassGroupName,
+      })),
+    });
+  }
+
+  const savedEntries = await tx.scheduleVersionEntry.findMany({
+    where: { workspaceId, versionId },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  if (savedEntries.length !== entries.length) {
+    throw new PublicationError(500, "SNAPSHOT_WRITE_MISMATCH", "ไม่สามารถบันทึกคาบเรียนของฉบับร่างได้ครบถ้วน");
+  }
+
+  const groupRows: Array<{
+    workspaceId: number;
+    entryId: number;
+    groupOrder: number;
+    classGroupId: number | null;
+    classGroupName: string;
+    classGroupYear: number;
+  }> = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const entryId = savedEntries[i].id;
+    const groups = entries[i].groups;
+    for (let idx = 0; idx < groups.length; idx++) {
+      const g = groups[idx];
+      groupRows.push({
+        workspaceId,
+        entryId,
+        groupOrder: idx,
+        classGroupId: g.classGroupId,
+        classGroupName: g.classGroupName,
+        classGroupYear: g.classGroupYear,
+      });
+    }
+  }
+
+  const GROUP_CHUNK = 400;
+  for (let offset = 0; offset < groupRows.length; offset += GROUP_CHUNK) {
+    await tx.scheduleVersionEntryGroup.createMany({
+      data: groupRows.slice(offset, offset + GROUP_CHUNK),
+    });
+  }
+}
+
 export async function createDraftVersionInTx(
   tx: TxClient,
   workspaceId: number,
@@ -539,44 +617,7 @@ export async function createDraftVersionInTx(
     },
   });
 
-  for (const entry of entries) {
-    const savedEntry = await tx.scheduleVersionEntry.create({
-      data: {
-        workspaceId,
-        versionId: created.id,
-        dayOfWeek: entry.dayOfWeek,
-        isLocked: entry.isLocked,
-        periodId: entry.periodId,
-        periodNo: entry.periodNo,
-        startTime: entry.startTime,
-        endTime: entry.endTime,
-        subjectId: entry.subjectId,
-        subjectCode: entry.subjectCode,
-        subjectName: entry.subjectName,
-        roomId: entry.roomId,
-        roomName: entry.roomName,
-        teacherId: entry.teacherId,
-        teacherCode: entry.teacherCode,
-        teacherName: entry.teacherName,
-        primaryClassGroupId: entry.primaryClassGroupId,
-        primaryClassGroupName: entry.primaryClassGroupName,
-      },
-      select: { id: true },
-    });
-
-    if (entry.groups.length > 0) {
-      await tx.scheduleVersionEntryGroup.createMany({
-        data: entry.groups.map((g, idx) => ({
-          workspaceId,
-          entryId: savedEntry.id,
-          groupOrder: idx,
-          classGroupId: g.classGroupId,
-          classGroupName: g.classGroupName,
-          classGroupYear: g.classGroupYear,
-        })),
-      });
-    }
-  }
+  await insertVersionEntriesInTx(tx, workspaceId, created.id, entries);
 
   const auditEvent = await tx.auditEvent.create({
     data: {
@@ -828,44 +869,7 @@ export async function rollbackToVersionAsDraft(
       },
     });
 
-    for (const entry of source.entries) {
-      const savedEntry = await tx.scheduleVersionEntry.create({
-        data: {
-          workspaceId,
-          versionId: created.id,
-          dayOfWeek: entry.dayOfWeek,
-          isLocked: entry.isLocked,
-          periodId: entry.periodId,
-          periodNo: entry.periodNo,
-          startTime: entry.startTime,
-          endTime: entry.endTime,
-          subjectId: entry.subjectId,
-          subjectCode: entry.subjectCode,
-          subjectName: entry.subjectName,
-          roomId: entry.roomId,
-          roomName: entry.roomName,
-          teacherId: entry.teacherId,
-          teacherCode: entry.teacherCode,
-          teacherName: entry.teacherName,
-          primaryClassGroupId: entry.primaryClassGroupId,
-          primaryClassGroupName: entry.primaryClassGroupName,
-        },
-        select: { id: true },
-      });
-
-      if (entry.groups.length > 0) {
-        await tx.scheduleVersionEntryGroup.createMany({
-          data: entry.groups.map((g, idx) => ({
-            workspaceId,
-            entryId: savedEntry.id,
-            groupOrder: idx,
-            classGroupId: g.classGroupId,
-            classGroupName: g.classGroupName,
-            classGroupYear: g.classGroupYear,
-          })),
-        });
-      }
-    }
+    await insertVersionEntriesInTx(tx, workspaceId, created.id, source.entries);
 
     await tx.auditEvent.create({
       data: {

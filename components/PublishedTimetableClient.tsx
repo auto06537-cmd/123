@@ -1,25 +1,51 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PublicationEntriesTable, { type PublicationEntry } from "./PublicationEntriesTable";
+import {
+  evaluatePrintVersionStatus,
+  extractSnapshotGroups,
+  filterSnapshotEntries,
+  type PrintVersionCheckResult,
+} from "@/lib/published-print";
 import { workspaceFetch } from "@/lib/workspace-fetch";
 
 type PublishedResponse = {
   published: boolean;
-  version: { versionNo: number; publishedAt: string } | null;
+  version: {
+    id?: number;
+    versionNo: number;
+    publishedAt: string;
+    changeSummary?: string | null;
+  } | null;
   entries?: PublicationEntry[];
   schedules?: PublicationEntry[];
 };
 
-export default function PublishedTimetableClient({ teacherOnly }: { teacherOnly: boolean }) {
+export default function PublishedTimetableClient({
+  teacherOnly,
+  workspaceName = "",
+}: {
+  teacherOnly: boolean;
+  workspaceName?: string;
+}) {
   const [state, setState] = useState<PublishedResponse | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [selectedGroupKey, setSelectedGroupKey] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
+  const [checkingPrint, setCheckingPrint] = useState(false);
+  const [printStatus, setPrintStatus] = useState<PrintVersionCheckResult | null>(null);
+  const [printError, setPrintError] = useState("");
   const downloadRequest = useRef<AbortController | null>(null);
+  const printCheckRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => () => { downloadRequest.current?.abort(); }, []);
+  useEffect(() => () => {
+    downloadRequest.current?.abort();
+    printCheckRequest.current?.abort();
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     const path = teacherOnly ? "/api/teacher/published-schedule" : "/api/published-timetable";
@@ -28,63 +54,59 @@ export default function PublishedTimetableClient({ teacherOnly }: { teacherOnly:
         const response = await workspaceFetch(path, { signal: controller.signal });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error ?? "ไม่สามารถอ่านฉบับเผยแพร่ได้");
-        if (!controller.signal.aborted) setState(body);
+        if (!controller.signal.aborted) {
+          setState(body);
+          setPrintStatus(null);
+          setPrintError("");
+        }
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "ไม่สามารถอ่านฉบับเผยแพร่ได้");
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : "ไม่สามารถอ่านฉบับเผยแพร่ได้");
+        }
       }
     })();
-    async function downloadExcel() {
-    if (!state?.version || downloadRequest.current) return;
-    const path = teacherOnly ? "/api/teacher/published-schedule/export" : "/api/published-timetable/export";
-    const prefix = teacherOnly ? "teacher-schedule" : "published-timetable";
-    const filename = prefix + "-v" + state.version.versionNo + ".xlsx";
-    const controller = new AbortController();
-    downloadRequest.current = controller;
-    setDownloading(true);
-    setDownloadError("");
-    try {
-      const response = await workspaceFetch(path, { signal: controller.signal });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error ?? "ดาวน์โหลดตารางไม่ได้ กรุณาลองใหม่");
-      }
-      if (!response.headers.get("content-disposition")?.includes('filename="' + filename + '"')) {
-        throw new Error("ฉบับเผยแพร่เปลี่ยนแล้ว กรุณาโหลดตารางใหม่ก่อนดาวน์โหลด");
-      }
-      if (response.headers.get("content-type")?.split(";")[0] !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
-        throw new Error("ระบบไม่ได้รับไฟล์ Excel กรุณาลองใหม่");
-      }
-      const file = await response.blob();
-      if (controller.signal.aborted) return;
-      const url = URL.createObjectURL(file);
-      const download = document.createElement("a");
-      download.href = url;
-      download.download = filename;
-      document.body.append(download);
-      download.click();
-      download.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (cause) {
-      if (!controller.signal.aborted) setDownloadError(cause instanceof Error ? cause.message : "ดาวน์โหลดตารางไม่ได้");
-    } finally {
-      if (downloadRequest.current === controller) downloadRequest.current = null;
-      if (!controller.signal.aborted) setDownloading(false);
-    }
-  }
+    return () => controller.abort();
+  }, [teacherOnly, attempt]);
+
+  const rawEntries = useMemo(
+    () => (teacherOnly ? state?.schedules : state?.entries) ?? [],
+    [state, teacherOnly],
+  );
+  const snapshotGroups = useMemo(
+    () => (teacherOnly ? [] : extractSnapshotGroups(rawEntries)),
+    [rawEntries, teacherOnly],
+  );
+  const selectedGroup = useMemo(
+    () => snapshotGroups.find(g => g.key === selectedGroupKey) ?? null,
+    [snapshotGroups, selectedGroupKey],
+  );
+  const visibleEntries = useMemo(
+    () => (teacherOnly ? rawEntries : filterSnapshotEntries(rawEntries, selectedGroupKey)),
+    [rawEntries, selectedGroupKey, teacherOnly],
+  );
+
+  const teacherLabel = teacherOnly ? (rawEntries[0]?.teacherName ?? "") : "";
+  const scopeLabel = teacherOnly
+    ? (teacherLabel ? `เฉพาะตารางสอนของ ${teacherLabel}` : "เฉพาะตารางสอนของฉัน")
+    : (selectedGroup ? `กลุ่มเรียน ${selectedGroup.name}` : "ทุกกลุ่มเรียนในชุดงาน");
 
   function reloadTimetable() {
     setState(null);
     setError("");
     setDownloadError("");
+    setPrintStatus(null);
+    setPrintError("");
+    setSelectedGroupKey("");
     setAttempt(value => value + 1);
   }
-
-  return () => controller.abort();
-  }, [teacherOnly, attempt]);
 
   async function downloadExcel() {
     if (!state?.version || downloadRequest.current) return;
-    const path = teacherOnly ? "/api/teacher/published-schedule/export" : "/api/published-timetable/export";
+    const basePath = teacherOnly ? "/api/teacher/published-schedule/export" : "/api/published-timetable/export";
+    const query = !teacherOnly && selectedGroup?.classGroupId
+      ? `?classGroupId=${encodeURIComponent(String(selectedGroup.classGroupId))}`
+      : "";
+    const path = basePath + query;
     const prefix = teacherOnly ? "teacher-schedule" : "published-timetable";
     const filename = prefix + "-v" + state.version.versionNo + ".xlsx";
     const controller = new AbortController();
@@ -114,50 +136,219 @@ export default function PublishedTimetableClient({ teacherOnly }: { teacherOnly:
       download.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) {
-      if (!controller.signal.aborted) setDownloadError(cause instanceof Error ? cause.message : "ดาวน์โหลดตารางไม่ได้");
+      if (!controller.signal.aborted) {
+        setDownloadError(cause instanceof Error ? cause.message : "ดาวน์โหลดตารางไม่ได้");
+      }
     } finally {
       if (downloadRequest.current === controller) downloadRequest.current = null;
       if (!controller.signal.aborted) setDownloading(false);
     }
   }
 
-  function reloadTimetable() {
-    setState(null);
-    setError("");
-    setDownloadError("");
-    setAttempt(value => value + 1);
+  async function handlePrintClick() {
+    if (!state?.version || checkingPrint) return;
+    const path = teacherOnly ? "/api/teacher/published-schedule" : "/api/published-timetable";
+    const controller = new AbortController();
+    printCheckRequest.current?.abort();
+    printCheckRequest.current = controller;
+    setCheckingPrint(true);
+    setPrintError("");
+    try {
+      const response = await workspaceFetch(path, { signal: controller.signal });
+      const latest = await response.json().catch(() => null);
+      if (!response.ok || !latest) {
+        throw new Error(latest?.error ?? "ตรวจสอบฉบับเผยแพร่ล่าสุดไม่สำเร็จ");
+      }
+      if (controller.signal.aborted) return;
+      const check = evaluatePrintVersionStatus(state.version.versionNo, latest);
+      setPrintStatus(check);
+      if (check.state === "CURRENT") {
+        window.setTimeout(() => window.print(), 50);
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setPrintError(
+          cause instanceof Error
+            ? `${cause.message} — หน้าจอกำลังแสดงฉบับที่ ${state.version.versionNo}`
+            : `ตรวจสอบฉบับล่าสุดไม่สำเร็จ — หน้าจอกำลังแสดงฉบับที่ ${state.version.versionNo}`,
+        );
+      }
+    } finally {
+      if (printCheckRequest.current === controller) printCheckRequest.current = null;
+      if (!controller.signal.aborted) setCheckingPrint(false);
+    }
+  }
+
+  function printLoadedVersionAnyway() {
+    if (!state?.version) return;
+    window.print();
   }
 
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-semibold text-gray-900">{teacherOnly ? "ตารางสอนของฉัน" : "ตารางฉบับเผยแพร่"}</h1>
+    <section className="published-print-sheet space-y-4">
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold text-gray-900">
+          {teacherOnly ? "ตารางสอนของฉัน" : "ตารางฉบับเผยแพร่"}
+        </h1>
+      </div>
+
       {error ? (
-        <div className="space-y-2">
+        <div className="print:hidden space-y-2">
           <p role="alert" className="text-sm text-red-700">{error}</p>
-          <button type="button" className="text-sm font-medium text-indigo-700 underline" onClick={() => { setError(""); setAttempt(attempt + 1); }}>ลองอีกครั้ง</button>
+          <button type="button" className="text-sm font-medium text-indigo-700 underline" onClick={reloadTimetable}>
+            ลองอีกครั้ง
+          </button>
         </div>
       ) : !state ? (
-        <p role="status" className="text-sm text-gray-600">กำลังโหลดตาราง…</p>
+        <p role="status" className="print:hidden text-sm text-gray-600">กำลังโหลดตาราง…</p>
       ) : !state.published || !state.version ? (
-        <p role="status" className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700">ชุดงานนี้ยังไม่มีตารางเผยแพร่</p>
+        <p role="status" className="print:hidden rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700">
+          ชุดงานนี้ยังไม่มีตารางเผยแพร่
+        </p>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-gray-700">ฉบับที่ {state.version.versionNo} · เผยแพร่ {new Date(state.version.publishedAt).toLocaleString("th-TH")}</p>
-            <button type="button" disabled={downloading} onClick={() => void downloadExcel()}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-              {downloading ? "กำลังเตรียมไฟล์…" : "ดาวน์โหลด Excel"}
-            </button>
+          {/* แถบควบคุมบนหน้าจอ (ซ่อนตอนพิมพ์) */}
+          <div className="print:hidden flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4">
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-gray-900">
+                ฉบับที่ {state.version.versionNo} · เผยแพร่ {new Date(state.version.publishedAt).toLocaleString("th-TH")}
+              </p>
+              <p className="text-xs text-gray-600">
+                {workspaceName ? `ชุดงาน: ${workspaceName} · ` : ""}{scopeLabel} · {visibleEntries.length} คาบ
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!teacherOnly && snapshotGroups.length > 0 && (
+                <label className="flex items-center gap-2 text-xs text-gray-600">
+                  <span>กรองกลุ่มเรียน</span>
+                  <select
+                    aria-label="กรองกลุ่มเรียน"
+                    value={selectedGroupKey}
+                    onChange={e => setSelectedGroupKey(e.target.value)}
+                    className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900"
+                  >
+                    <option value="">ทุกกลุ่มเรียน</option>
+                    {snapshotGroups.map(group => (
+                      <option key={group.key} value={group.key}>{group.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <button
+                type="button"
+                disabled={checkingPrint}
+                onClick={() => void handlePrintClick()}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900 disabled:opacity-50"
+              >
+                {checkingPrint ? "กำลังตรวจฉบับล่าสุด…" : "พิมพ์ / บันทึก PDF"}
+              </button>
+
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => void downloadExcel()}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {downloading ? "กำลังเตรียมไฟล์…" : "ดาวน์โหลด Excel"}
+              </button>
+            </div>
           </div>
+
+          {/* แจ้งเตือนเมื่อฉบับเผยแพร่เปลี่ยนระหว่างเปิดหน้ากับกดพิมพ์ */}
+          {printStatus && printStatus.state !== "CURRENT" && (
+            <div role="alert" className="print:hidden flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+              <p className="font-medium">{printStatus.message}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {printStatus.state === "VERSION_CHANGED" && (
+                  <button
+                    type="button"
+                    onClick={reloadTimetable}
+                    className="rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800"
+                  >
+                    โหลดฉบับที่ {printStatus.latestVersionNo} ล่าสุด
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={printLoadedVersionAnyway}
+                  className="rounded-md border border-amber-700 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  พิมพ์ฉบับที่ {printStatus.loadedVersionNo} ที่เปิดอยู่นี้
+                </button>
+              </div>
+            </div>
+          )}
+
+          {printStatus && printStatus.state === "CURRENT" && (
+            <p role="status" className="print:hidden rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              {printStatus.message}
+            </p>
+          )}
+
+          {printError && (
+            <div role="alert" className="print:hidden flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+              <p>{printError}</p>
+              <button type="button" onClick={printLoadedVersionAnyway} className="font-medium underline">
+                พิมพ์ฉบับที่ {state.version.versionNo} ที่เปิดอยู่นี้
+              </button>
+            </div>
+          )}
+
           {downloadError && (
-            <div className="flex flex-wrap items-center gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+            <div className="print:hidden flex flex-wrap items-center gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
               <p role="alert">{downloadError}</p>
               <button type="button" onClick={reloadTimetable} className="font-medium underline">โหลดตารางใหม่</button>
             </div>
           )}
-          <PublicationEntriesTable entries={(teacherOnly ? state.schedules : state.entries) ?? []} empty={teacherOnly ? "ฉบับนี้ยังไม่มีคาบสอนของคุณ" : "ฉบับนี้ยังไม่มีคาบเรียน"} />
+
+          {/* หัวกระดาษสำหรับพิมพ์ / บันทึก PDF (แสดงเฉพาะตอนพิมพ์) */}
+          <header className="hidden print:block mb-3 border-b-2 border-gray-800 pb-2">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h1 className="text-lg font-bold text-gray-900">
+                  {teacherOnly ? "ตารางสอนประจำตัวครู (ฉบับเผยแพร่)" : "ตารางเรียนฉบับเผยแพร่"}
+                </h1>
+                <p className="text-xs text-gray-800">
+                  {workspaceName ? `ชุดงาน: ${workspaceName} · ` : ""}{scopeLabel} · จำนวนทั้งหมด {visibleEntries.length} คาบ
+                </p>
+                {state.version.changeSummary && (
+                  <p className="text-xs text-gray-700">หมายเหตุฉบับ: {state.version.changeSummary}</p>
+                )}
+              </div>
+              <div className="text-right text-xs text-gray-900">
+                <p className="font-bold">ฉบับที่ {state.version.versionNo}</p>
+                <p>เผยแพร่เมื่อ {new Date(state.version.publishedAt).toLocaleString("th-TH")}</p>
+                {printStatus?.state === "VERSION_CHANGED" && (
+                  <p className="font-bold">
+                    กำลังพิมพ์ฉบับที่ {printStatus.loadedVersionNo} (มีฉบับที่ {printStatus.latestVersionNo} เผยแพร่ใหม่กว่า)
+                  </p>
+                )}
+              </div>
+            </div>
+          </header>
+
+          <PublicationEntriesTable
+            entries={visibleEntries}
+            empty={teacherOnly ? "ฉบับนี้ยังไม่มีคาบสอนของคุณ" : "ฉบับนี้ยังไม่มีคาบเรียน"}
+          />
+
+          <footer className="hidden print:flex mt-3 justify-between border-t border-gray-400 pt-1 text-[9pt] text-gray-700">
+            <span>เอกสารพิมพ์จากข้อมูลฉบับเผยแพร่ ฉบับที่ {state.version.versionNo} (snapshot คงที่)</span>
+            <span>{scopeLabel}</span>
+          </footer>
         </>
       )}
+
+      <style jsx global>{`
+        @media print {
+          @page {
+            size: A4 landscape;
+            margin: 10mm;
+          }
+        }
+      `}</style>
     </section>
   );
 }

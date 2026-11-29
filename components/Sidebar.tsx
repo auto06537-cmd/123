@@ -45,7 +45,7 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
     }
   }
   return (
-    <aside className="flex w-full flex-col border-b border-gray-100 bg-white md:min-h-screen md:w-56 md:shrink-0 md:border-b-0 md:border-r">
+    <aside className="print:hidden flex w-full flex-col border-b border-gray-100 bg-white md:min-h-screen md:w-56 md:shrink-0 md:border-b-0 md:border-r">
       <div className="px-5 py-5 border-b border-gray-100">
         <div className="flex items-center gap-2">
           <span className="text-xl">🗓️</span>

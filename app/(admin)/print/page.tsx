@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { isMonday } from "@/lib/school-calendar";
 import { workspaceFetch } from "@/lib/workspace-fetch";
 import { useEffect, useState, useRef } from "react";
@@ -120,6 +121,10 @@ export default function PrintPage() {
           className="rounded-lg bg-emerald-700 px-6 py-2 text-sm text-white disabled:opacity-40">
           ดาวน์โหลด Excel
         </button>
+        <Link href="/published-timetable"
+          className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100">
+          พิมพ์จากฉบับเผยแพร่
+        </Link>
         {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
       </div>
 
