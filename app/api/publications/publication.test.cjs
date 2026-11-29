@@ -423,7 +423,7 @@ test("first publish, second publish, shared lesson snapshot, and snapshot immuta
   );
 });
 
-test("rollback creates new draft with restoredFromVersionId and warnings without changing active publication until published", async t => {
+test("valid rollback creates draft with restoredFromVersionId, preserves active version until published, and keeps original history readable", async t => {
   const { root, routes, tokens } = await setupHarness(t);
 
   // Publish v1
@@ -434,9 +434,10 @@ test("rollback creates new draft with restoredFromVersionId and warnings without
     body: { versionId: v1Id, expectedPublishedVersionId: null },
   }))).status, 200);
 
-  // Switch ENG101 lessons to Teacher 103 and delete Teacher 102, then publish v2
+  // Switch ENG101 to Teacher 103 (keep Teacher 102 existing), rename Teacher 101 & Period 1, then publish v2
   await root.schedule.updateMany({ where: { workspaceId: 2, teacherId: 102 }, data: { teacherId: 103 } });
-  await root.teacher.delete({ where: { id: 102 } });
+  await root.teacher.update({ where: { id: 101 }, data: { name: "ครูสมชาย-ชื่อใหม่" } });
+  await root.period.update({ where: { id: 101 }, data: { startTime: "08:30", endTime: "09:30" } });
 
   const d2 = await routes.drafts.POST(makeReq({ method: "POST", userToken: tokens.owner, workspaceHeader: 2, body: { changeSummary: "เปลี่ยนครูภาษาอังกฤษ" } }));
   const v2Id = d2.body.version.id;
@@ -445,7 +446,10 @@ test("rollback creates new draft with restoredFromVersionId and warnings without
     body: { versionId: v2Id, expectedPublishedVersionId: v1Id },
   }))).status, 200);
 
-  // Editor rolls back to v1 -> creates draft v3 with reconciliationWarnings, active publication stays v2!
+  // Modify the live working Schedule (making it invalid/empty) to prove rollback validates its OWN entries, not live Schedule
+  await root.schedule.deleteMany({ where: { workspaceId: 2 } });
+
+  // Editor rolls back to v1 -> creates draft v3 with ready=true, active publication stays v2!
   const rb = await routes.rollback.POST(makeReq({
     method: "POST",
     userToken: tokens.editor,
@@ -455,14 +459,22 @@ test("rollback creates new draft with restoredFromVersionId and warnings without
   assert.equal(rb.status, 201);
   assert.equal(rb.body.version.status, "DRAFT");
   assert.equal(rb.body.version.restoredFromVersionId, v1Id);
+  assert.equal(rb.body.version.validationSummary.ready, true);
   assert.equal(rb.body.activePublishedVersionId, v2Id);
-  assert.ok(rb.body.reconciliationWarnings.some(w => w.includes("ครูสมหญิง")));
+  assert.deepEqual(rb.body.reconciliationWarnings, []);
 
-  // Viewer MUST still see v2 until v3 is explicitly published
+  // Viewer & Teacher MUST still see v2 until v3 is explicitly published
   const viewerBeforePublish = await routes.publishedTimetable.GET(makeReq({ userToken: tokens.viewer, workspaceHeader: 2 }));
   assert.equal(viewerBeforePublish.body.version.id, v2Id);
+  const teacherBeforePublish = await routes.teacherPublished.GET(makeReq({
+    userToken: tokens.teacher1,
+    workspaceHeader: 2,
+    url: "https://timetable.example/api/teacher/published-schedule",
+  }));
+  assert.equal(teacherBeforePublish.body.version.id, v2Id);
+  assert.equal(teacherBeforePublish.body.schedules[0].teacherName, "ครูสมชาย-ชื่อใหม่");
 
-  // Owner publishes rollback draft v3 -> Viewer now sees v3 (restored from v1)
+  // Owner publishes valid rollback draft v3 -> Viewer & Teacher now see v3 (restored from v1)
   const v3Id = rb.body.version.id;
   const pub3 = await routes.publish.POST(makeReq({
     method: "POST",
@@ -477,6 +489,168 @@ test("rollback creates new draft with restoredFromVersionId and warnings without
   assert.equal(viewerAfterPublish.body.version.id, v3Id);
   assert.equal(viewerAfterPublish.body.version.restoredFromVersionId, v1Id);
   assert.ok(viewerAfterPublish.body.entries.some(e => e.teacherName === "ครูสมหญิง"));
+
+  // Original v1 history still retains v1's saved teacher name and period time
+  const v1History = await routes.versionDetail.GET(
+    makeReq({ userToken: tokens.owner, workspaceHeader: 2 }),
+    { params: { id: String(v1Id) } },
+  );
+  const v1Math = v1History.body.entries.find(e => e.subjectCode === "MATH101");
+  assert.equal(v1Math.teacherName, "ครูสมชาย");
+  assert.equal(v1Math.startTime, "08:00");
+  assert.equal(v1Math.endTime, "09:00");
+});
+
+test("rollback draft conflicting with current weekly holiday or internship policy returns 422 and keeps active publication", async t => {
+  const { root, routes, tokens } = await setupHarness(t);
+
+  // Publish v1 containing Monday (dayOfWeek=1) lessons for G101 and G102
+  const d1 = await routes.drafts.POST(makeReq({ method: "POST", userToken: tokens.owner, workspaceHeader: 2, body: { changeSummary: "ฉบับ 1 มีคาบวันจันทร์" } }));
+  const v1Id = d1.body.version.id;
+  assert.equal((await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: v1Id, expectedPublishedVersionId: null },
+  }))).status, 200);
+
+  // Configure Monday (bit 0 -> closedWeekdays = 1) as weekly holiday for G101 and move Monday lessons to Wednesday (dayOfWeek = 3)
+  await root.classGroup.update({ where: { id: 101 }, data: { closedWeekdays: 1 } });
+  await root.schedule.update({ where: { id: 101 }, data: { dayOfWeek: 3 } });
+  await root.schedule.update({ where: { id: 102 }, data: { dayOfWeek: 3 } });
+
+  // Publish v2 (valid under Monday holiday)
+  const d2 = await routes.drafts.POST(makeReq({ method: "POST", userToken: tokens.owner, workspaceHeader: 2, body: { changeSummary: "ฉบับ 2 หยุดวันจันทร์" } }));
+  assert.equal(d2.body.version.validationSummary.ready, true);
+  const v2Id = d2.body.version.id;
+  assert.equal((await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: v2Id, expectedPublishedVersionId: v1Id },
+  }))).status, 200);
+
+  // Roll back to v1 (has Monday lessons!) -> creates draft v3 marked NOT ready with GROUP_CALENDAR_CONFLICT
+  const rbMonday = await routes.rollback.POST(makeReq({
+    method: "POST", userToken: tokens.editor, workspaceHeader: 2,
+    body: { sourceVersionId: v1Id, changeSummary: "ลองย้อนกลับไปฉบับ 1" },
+  }));
+  assert.equal(rbMonday.status, 201);
+  assert.equal(rbMonday.body.version.restoredFromVersionId, v1Id);
+  assert.equal(rbMonday.body.version.validationSummary.ready, false);
+  assert.ok(rbMonday.body.version.validationSummary.blockers.includes("VALIDATION_ERRORS"));
+  assert.ok(rbMonday.body.validation.issues.some(i => i.code === "GROUP_CALENDAR_CONFLICT" && i.groupId === 101));
+
+  // Publishing rollback draft v3 MUST fail with 422 and keep v2 active
+  const pubMonday = await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: rbMonday.body.version.id, expectedPublishedVersionId: v2Id },
+  }));
+  assert.equal(pubMonday.status, 422);
+  assert.equal(pubMonday.body.code, "VALIDATION_FAILED");
+  assert.ok(pubMonday.body.blockers.includes("VALIDATION_ERRORS"));
+  assert.ok(pubMonday.body.issues.some(i => i.code === "GROUP_CALENDAR_CONFLICT" && i.groupId === 101));
+
+  // Teacher 1 MUST still see v2 (Wednesday lesson, NOT Monday)
+  const teacherAfterRejected = await routes.teacherPublished.GET(makeReq({
+    userToken: tokens.teacher1,
+    workspaceHeader: 2,
+    url: "https://timetable.example/api/teacher/published-schedule",
+  }));
+  assert.equal(teacherAfterRejected.status, 200);
+  assert.equal(teacherAfterRejected.body.version.id, v2Id);
+  assert.equal(teacherAfterRejected.body.schedules[0].dayOfWeek, 3);
+
+  // Also test policy change AFTER rollback draft was created: clear Monday holiday, create valid rollback draft v4,
+  // then set G101 to full-term internship (BLOCK) -> publish MUST re-validate inside transaction and return 422!
+  await root.classGroup.update({ where: { id: 101 }, data: { closedWeekdays: 0 } });
+  const rbBeforePolicy = await routes.rollback.POST(makeReq({
+    method: "POST", userToken: tokens.editor, workspaceHeader: 2,
+    body: { sourceVersionId: v1Id },
+  }));
+  assert.equal(rbBeforePolicy.status, 201);
+  assert.equal(rbBeforePolicy.body.version.validationSummary.ready, true);
+
+  await root.classGroup.update({ where: { id: 101 }, data: { internshipMode: "BLOCK" } });
+  const pubInternship = await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: rbBeforePolicy.body.version.id, expectedPublishedVersionId: v2Id },
+  }));
+  assert.equal(pubInternship.status, 422);
+  assert.equal(pubInternship.body.code, "VALIDATION_FAILED");
+  assert.ok(pubInternship.body.issues.some(i => i.code === "GROUP_CALENDAR_CONFLICT" && i.groupId === 101));
+  assert.equal((await root.workspacePublication.findUnique({ where: { workspaceId: 2 } })).versionId, v2Id);
+});
+
+test("rollback draft with missing periods or deleted master-data references returns 422 with actionable details", async t => {
+  const { root, routes, tokens } = await setupHarness(t);
+
+  // Publish v1
+  const d1 = await routes.drafts.POST(makeReq({ method: "POST", userToken: tokens.owner, workspaceHeader: 2, body: {} }));
+  const v1Id = d1.body.version.id;
+  assert.equal((await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: v1Id, expectedPublishedVersionId: null },
+  }))).status, 200);
+
+  // 1. Missing periods: increase MATH101 periodsPerWeek from 1 -> 2, roll back to v1 -> publish returns 422 MISSING_PERIODS
+  await root.subject.update({ where: { id: 101 }, data: { periodsPerWeek: 2 } });
+  const rbMissingPeriods = await routes.rollback.POST(makeReq({
+    method: "POST", userToken: tokens.editor, workspaceHeader: 2,
+    body: { sourceVersionId: v1Id },
+  }));
+  assert.equal(rbMissingPeriods.status, 201);
+  assert.equal(rbMissingPeriods.body.version.validationSummary.ready, false);
+  assert.ok(rbMissingPeriods.body.version.validationSummary.blockers.includes("MISSING_PERIODS"));
+
+  const pubMissingPeriods = await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: rbMissingPeriods.body.version.id, expectedPublishedVersionId: v1Id },
+  }));
+  assert.equal(pubMissingPeriods.status, 422);
+  assert.equal(pubMissingPeriods.body.code, "VALIDATION_FAILED");
+  assert.ok(pubMissingPeriods.body.blockers.includes("MISSING_PERIODS"));
+  assert.ok(pubMissingPeriods.body.missingPeriods >= 2);
+  assert.ok(pubMissingPeriods.body.issues.some(i => i.code === "MISSING_PERIODS" && i.subjectId === 101));
+
+  // Restore periodsPerWeek = 1
+  await root.subject.update({ where: { id: 101 }, data: { periodsPerWeek: 1 } });
+
+  // 2. Deleted master-data references: delete teacher 102, room 102, subject 102, period 102, and classGroup 102
+  await root.schedule.deleteMany({ where: { workspaceId: 2 } });
+  await root.teacher.delete({ where: { id: 102 } });
+  await root.room.delete({ where: { id: 102 } });
+  await root.subject.delete({ where: { id: 102 } });
+  await root.period.delete({ where: { id: 102 } });
+  await root.classGroup.delete({ where: { id: 102 } });
+
+  const rbMissingRefs = await routes.rollback.POST(makeReq({
+    method: "POST", userToken: tokens.editor, workspaceHeader: 2,
+    body: { sourceVersionId: v1Id },
+  }));
+  assert.equal(rbMissingRefs.status, 201);
+  assert.equal(rbMissingRefs.body.version.validationSummary.ready, false);
+  assert.ok(rbMissingRefs.body.reconciliationWarnings.some(w => w.includes("ครูสมหญิง")));
+  assert.ok(rbMissingRefs.body.reconciliationWarnings.some(w => w.includes("ห้อง 102")));
+  assert.ok(rbMissingRefs.body.reconciliationWarnings.some(w => w.includes("ภาษาอังกฤษ")));
+  assert.ok(rbMissingRefs.body.reconciliationWarnings.some(w => w.includes("ปวช.1/2")));
+
+  const pubMissingRefs = await routes.publish.POST(makeReq({
+    method: "POST", userToken: tokens.owner, workspaceHeader: 2,
+    body: { versionId: rbMissingRefs.body.version.id, expectedPublishedVersionId: v1Id },
+  }));
+  assert.equal(pubMissingRefs.status, 422);
+  assert.equal(pubMissingRefs.body.code, "VALIDATION_FAILED");
+  assert.ok(pubMissingRefs.body.blockers.includes("VALIDATION_ERRORS"));
+  assert.ok(pubMissingRefs.body.blockers.includes("MISSING_REFERENCES"));
+  const missingTypes = new Set(pubMissingRefs.body.missingReferences.map(r => r.referenceType));
+  assert.deepEqual([...missingTypes].sort(), ["classGroup", "period", "room", "subject", "teacher"]);
+  assert.ok(pubMissingRefs.body.issues.some(i => i.code === "MISSING_REFERENCE" && i.referenceType === "teacher" && i.referenceId === 102));
+
+  // Active publication and v1 history remain untouched
+  assert.equal((await root.workspacePublication.findUnique({ where: { workspaceId: 2 } })).versionId, v1Id);
+  const v1History = await routes.versionDetail.GET(
+    makeReq({ userToken: tokens.owner, workspaceHeader: 2 }),
+    { params: { id: String(v1Id) } },
+  );
+  assert.equal(v1History.status, 200);
+  assert.equal(v1History.body.entries.length, 3);
 });
 
 test("validation blockers (422), stale draft/page (409), concurrent publish ([200, 409]), and transaction rollback on failure", async t => {

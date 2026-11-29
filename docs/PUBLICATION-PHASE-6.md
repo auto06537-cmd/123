@@ -84,3 +84,98 @@
 
 - **6C (Frontend UI):** หน้าเปรียบเทียบร่างกับฉบับใช้งาน ประวัติฉบับ/ปุ่มเผยแพร่/ย้อนกลับ และหน้าตารางสอนฉบับใช้งานสำหรับครูและ Viewer
 - **6D (Staging & Pilot UAT):** ทดสอบบน staging จริงเมื่อมี URL, Mail Provider และ Google OAuth พร้อม และรออนุมัติก่อนรัน migration กับฐานข้อมูลจริง
+
+## อัปเดตการตรวจร่างย้อนกลับด้วยกฎร่วม (หลัง commit `3777b50`) — 29 พฤศจิกายน 2569
+
+- รวมเส้นทางตรวจร่างปกติและร่างที่ย้อนกลับใน `lib/publication.ts` ผ่าน `validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries)` ซึ่งเรียกใช้ `validateTimetable` จาก `app/api/validate/validation.ts` กับ **รายการคาบของร่างนั้นเอง** เทียบกับข้อมูลและกฎปัจจุบัน (วันหยุดประจำสัปดาห์ `closedWeekdays`, รูปแบบฝึกงาน `internshipMode`, จำนวนคาบที่ต้องการ, วิชาสามัญคู่, คาบชน และความครบถ้วนของข้อมูลอ้างอิงครู/ห้อง/วิชา/กลุ่ม/ช่วงคาบ รวมถึงคาบพักกลางวัน) ภายใน transaction เดียวกับการเปลี่ยนตัวชี้เผยแพร่
+- หากร่างย้อนกลับชนวันหยุดหรือกฎฝึกงาน คาบไม่ครบ หรืออ้างถึงข้อมูลหลักที่ถูกลบไปแล้ว `POST /api/publications/publish` จะคืน `422` พร้อมรายละเอียดที่ผู้ดูแลนำไปแก้ไขได้ โดยคงตัวชี้ `WorkspacePublication` เดิมและประวัติฉบับเดิมไว้ครบ ส่วนร่างย้อนกลับที่ผ่านกฎปัจจุบันยังเผยแพร่ได้ตามปกติ (`200`) และเก็บ `restoredFromVersionId` เช่นเดิม
+- คงสถานะ HTTP ฟิลด์เดิม และกติกาสิทธิ์เดิมทั้งหมด พร้อมเพิ่มฟิลด์แบบ backward-compatible (`validationSummary`, `missingReferences`, `validation` บน `POST /api/publications/rollback` และ `warnings`, `missingReferences` บน `422` ของ `POST /api/publications/publish`) สำหรับหน้า UI Phase 6C
+
+### ตัวอย่าง Response สำหรับ UI Phase 6C
+
+**`POST /api/publications/rollback` (201 Created — ยังไม่เปลี่ยนฉบับเผยแพร่):**
+```json
+{
+  "ok": true,
+  "version": {
+    "id": 3,
+    "workspaceId": 2,
+    "versionNo": 3,
+    "status": "DRAFT",
+    "basedOnVersionId": 2,
+    "restoredFromVersionId": 1,
+    "entryCount": 3,
+    "validationSummary": {
+      "valid": false,
+      "complete": false,
+      "errors": 2,
+      "warnings": 1,
+      "missingPeriods": 1,
+      "ready": false,
+      "blockers": ["VALIDATION_ERRORS", "MISSING_PERIODS"],
+      "missingReferenceCount": 0
+    }
+  },
+  "activePublishedVersionId": 2,
+  "reconciliationWarnings": [],
+  "missingReferences": [],
+  "validation": {
+    "issues": [
+      {
+        "type": "error",
+        "code": "GROUP_CALENDAR_CONFLICT",
+        "groupId": 101,
+        "message": "กลุ่ม ปวช.1/1 มีคาบเดิมในช่วงวันหยุดหรือฝึกงาน",
+        "detail": "วันที่ 1 คาบ 1"
+      }
+    ],
+    "errors": 2,
+    "warnings": 1,
+    "valid": false,
+    "complete": false,
+    "missingPeriods": 1,
+    "publicationReadiness": {
+      "ready": false,
+      "blockers": ["VALIDATION_ERRORS", "MISSING_PERIODS"]
+    }
+  }
+}
+```
+
+**`POST /api/publications/publish` (422 Unprocessable Entity — ชนวันหยุด/คาบขาด หรือข้อมูลอ้างอิงหาย):**
+```json
+{
+  "error": "ฉบับร่างที่ย้อนกลับไม่ผ่านกฎปัจจุบัน กรุณาแก้ไขวันหยุด คาบที่ขาด หรือข้อมูลอ้างอิงที่หายก่อนเผยแพร่",
+  "code": "VALIDATION_FAILED",
+  "blockers": ["VALIDATION_ERRORS", "MISSING_REFERENCES"],
+  "errors": 1,
+  "warnings": 0,
+  "missingPeriods": 0,
+  "issues": [
+    {
+      "type": "error",
+      "code": "MISSING_REFERENCE",
+      "referenceType": "teacher",
+      "referenceId": 102,
+      "message": "ไม่พบครูเดิม \"ครูสมหญิง\" ในข้อมูลปัจจุบัน",
+      "detail": "วันที่ 1 คาบ 2, วันที่ 2 คาบ 1"
+    }
+  ],
+  "missingReferences": [
+    {
+      "referenceType": "teacher",
+      "referenceId": 102,
+      "label": "ครูสมหญิง",
+      "message": "ไม่พบครูเดิม \"ครูสมหญิง\" ในข้อมูลปัจจุบัน",
+      "detail": "วันที่ 1 คาบ 2, วันที่ 2 คาบ 1"
+    }
+  ]
+}
+```
+
+### ผลตรวจรอบล่าสุด
+
+- `node --test app/api/publications/publication.test.cjs` — ผ่าน 6/6 (เพิ่มเคสร่างย้อนกลับชนวันหยุดวันจันทร์/ฝึกงาน → `422` และเคสคาบไม่ครบ + ลบครู/ห้อง/วิชา/กลุ่ม/ช่วงคาบ → `422` พร้อมรายละเอียด)
+- `npm run check` — ผ่าน 138/138 (`tsc --noEmit` + ชุดเทสต์ทั้งหมด)
+- `npm run build` — ผ่านสมบูรณ์
+- ทดสอบ API ผ่าน HTTP จริง (`next start` บนพอร์ตแยก `3105` + SQLite จำลอง) — ผ่านครบทุกสถานะ `201`, `403`, `200`, `409 (STALE_PUBLICATION)`, `422 (VALIDATION_ERRORS,MISSING_PERIODS)` สำหรับร่างย้อนกลับชนวันหยุดวันจันทร์ (และครูยังเห็นฉบับเดิม v2) และ `200` เมื่อเคลียร์วันหยุดแล้วเผยแพร่ร่างย้อนกลับได้ตามปกติ รวมถึง legacy `/api/teacher-schedule` (`200`)

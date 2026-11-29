@@ -34,35 +34,6 @@ export function deriveVersionStatus(
 
 type TxClient = Prisma.TransactionClient;
 
-function makeScopedValidationClient(tx: TxClient, workspaceId: number) {
-  const scopeWhere = <T extends Record<string, unknown> | undefined>(where: T) => ({
-    ...(where ?? {}),
-    workspaceId,
-  });
-  return {
-    schedule: {
-      findMany: (args?: Parameters<TxClient["schedule"]["findMany"]>[0]) =>
-        tx.schedule.findMany({ ...args, where: scopeWhere(args?.where as Record<string, unknown> | undefined) }),
-    },
-    subject: {
-      findMany: (args?: Parameters<TxClient["subject"]["findMany"]>[0]) =>
-        tx.subject.findMany({ ...args, where: scopeWhere(args?.where as Record<string, unknown> | undefined) }),
-    },
-    classGroup: {
-      findMany: (args?: Parameters<TxClient["classGroup"]["findMany"]>[0]) =>
-        tx.classGroup.findMany({ ...args, where: scopeWhere(args?.where as Record<string, unknown> | undefined) }),
-    },
-    period: {
-      findMany: (args?: Parameters<TxClient["period"]["findMany"]>[0]) =>
-        tx.period.findMany({ ...args, where: scopeWhere(args?.where as Record<string, unknown> | undefined) }),
-    },
-    lockedSlot: {
-      findMany: (args?: Parameters<TxClient["lockedSlot"]["findMany"]>[0]) =>
-        tx.lockedSlot.findMany({ ...args, where: scopeWhere(args?.where as Record<string, unknown> | undefined) }),
-    },
-  } as unknown as Pick<WorkspaceQueries, "schedule" | "subject" | "classGroup" | "period" | "lockedSlot">;
-}
-
 export type SnapshotEntryInput = {
   dayOfWeek: number;
   isLocked: boolean;
@@ -159,62 +130,338 @@ export function computeDraftFingerprint(entries: SnapshotEntryInput[]): string {
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
-function validateSnapshotEntriesForPublish(entries: Array<{
+export type MissingReferenceType = "teacher" | "room" | "subject" | "classGroup" | "period";
+
+export type MissingReferenceDetail = {
+  referenceType: MissingReferenceType;
+  referenceId: number | null;
+  label: string;
+  message: string;
+  detail: string;
+};
+
+export type PublicationValidationIssue = {
+  type: "error" | "warning";
+  message: string;
+  detail?: string;
+  code?: string;
+  groupId?: number;
+  subjectId?: number;
+  scheduledPeriods?: number;
+  requiredPeriods?: number;
+  missingPeriods?: number;
+  referenceType?: MissingReferenceType;
+  referenceId?: number | null;
+};
+
+export type PublicationValidationResult = {
+  issues: PublicationValidationIssue[];
+  errors: number;
+  warnings: number;
+  valid: boolean;
+  complete: boolean;
+  missingPeriods: number;
+  missingReferences: MissingReferenceDetail[];
+  reconciliationWarnings: string[];
+  publicationReadiness: {
+    ready: boolean;
+    blockers: string[];
+  };
+};
+
+type ValidatableVersionEntry = {
   dayOfWeek: number;
+  periodId: number | null;
   periodNo: number;
+  startTime: string;
+  endTime: string;
+  subjectId: number | null;
+  subjectName: string;
   roomId: number | null;
   roomName: string;
   teacherId: number | null;
   teacherName: string | null;
-  groups: Array<{ classGroupId: number | null; classGroupName: string }>;
-}>) {
-  const issues: Array<{ type: "error"; message: string; detail?: string }> = [];
-  if (entries.length === 0) {
-    return { ready: false, blockers: ["EMPTY_TIMETABLE"], errors: 0, issues };
-  }
+  primaryClassGroupId: number | null;
+  primaryClassGroupName: string;
+  groups: Array<{
+    classGroupId: number | null;
+    classGroupName: string;
+  }>;
+};
 
-  const roomSlots = new Map<string, number>();
-  const teacherSlots = new Map<string, number>();
-  const groupSlots = new Map<string, number>();
+function formatSlotDetail(slots: Set<string>): string {
+  return Array.from(slots).join(", ");
+}
+
+export async function validateVersionEntriesAgainstCurrentRules(
+  tx: TxClient,
+  workspaceId: number,
+  entries: ValidatableVersionEntry[],
+): Promise<PublicationValidationResult> {
+  const [teachers, rooms, subjects, periods, classGroups, lockedSlots] = await Promise.all([
+    tx.teacher.findMany({ where: { workspaceId }, select: { id: true, code: true, name: true } }),
+    tx.room.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
+    tx.subject.findMany({ where: { workspaceId }, include: { eligibleYears: true } }),
+    tx.period.findMany({ where: { workspaceId }, orderBy: { periodNo: "asc" } }),
+    tx.classGroup.findMany({
+      where: { workspaceId },
+      orderBy: [{ year: "asc" }, { name: "asc" }, { id: "asc" }],
+      include: { subjectRequirements: true },
+    }),
+    tx.lockedSlot.findMany({ where: { workspaceId } }),
+  ]);
+
+  const teacherMap = new Map(teachers.map(t => [t.id, t]));
+  const roomMap = new Map(rooms.map(r => [r.id, r]));
+  const subjectMap = new Map(subjects.map(s => [s.id, s]));
+  const periodMap = new Map(periods.map(p => [p.id, p]));
+  const groupMap = new Map(classGroups.map(g => [g.id, g]));
+
+  const missingRefMap = new Map<
+    string,
+    {
+      referenceType: MissingReferenceType;
+      referenceId: number | null;
+      label: string;
+      message: string;
+      slots: Set<string>;
+      code: "MISSING_REFERENCE" | "LUNCH_PERIOD_CONFLICT";
+    }
+  >();
+
+  const recordRefIssue = (
+    key: string,
+    referenceType: MissingReferenceType,
+    referenceId: number | null,
+    label: string,
+    message: string,
+    slotLabel: string,
+    code: "MISSING_REFERENCE" | "LUNCH_PERIOD_CONFLICT" = "MISSING_REFERENCE",
+  ) => {
+    const existing = missingRefMap.get(key);
+    if (existing) {
+      existing.slots.add(slotLabel);
+      return;
+    }
+    missingRefMap.set(key, {
+      referenceType,
+      referenceId,
+      label,
+      message,
+      slots: new Set([slotLabel]),
+      code,
+    });
+  };
 
   for (const e of entries) {
-    const roomKey = `${e.dayOfWeek}-${e.periodNo}-${e.roomId ?? e.roomName}`;
-    roomSlots.set(roomKey, (roomSlots.get(roomKey) ?? 0) + 1);
-    if (roomSlots.get(roomKey) === 2) {
-      issues.push({
-        type: "error",
-        message: `ห้องเรียน "${e.roomName}" ถูกใช้ซ้ำ`,
-        detail: `วันที่ ${e.dayOfWeek} คาบ ${e.periodNo}`,
-      });
+    const slotLabel = `วันที่ ${e.dayOfWeek} คาบ ${e.periodNo}`;
+    if (e.teacherId !== null && !teacherMap.has(e.teacherId)) {
+      const label = e.teacherName ?? String(e.teacherId);
+      recordRefIssue(
+        `teacher:${e.teacherId}`,
+        "teacher",
+        e.teacherId,
+        label,
+        `ไม่พบครูเดิม "${label}" ในข้อมูลปัจจุบัน`,
+        slotLabel,
+      );
+    }
+    if (e.roomId === null || !roomMap.has(e.roomId)) {
+      recordRefIssue(
+        `room:${e.roomId ?? e.roomName}`,
+        "room",
+        e.roomId,
+        e.roomName,
+        `ไม่พบห้องเรียนเดิม "${e.roomName}" ในข้อมูลปัจจุบัน`,
+        slotLabel,
+      );
+    }
+    if (e.subjectId === null || !subjectMap.has(e.subjectId)) {
+      recordRefIssue(
+        `subject:${e.subjectId ?? e.subjectName}`,
+        "subject",
+        e.subjectId,
+        e.subjectName,
+        `ไม่พบรายวิชาเดิม "${e.subjectName}" ในข้อมูลปัจจุบัน`,
+        slotLabel,
+      );
+    }
+    if (e.periodId === null || !periodMap.has(e.periodId)) {
+      const label = `คาบ ${e.periodNo} (${e.startTime}-${e.endTime})`;
+      recordRefIssue(
+        `period:${e.periodId ?? `${e.periodNo}:${e.startTime}-${e.endTime}`}`,
+        "period",
+        e.periodId,
+        label,
+        `ไม่พบคาบเรียนเดิมที่ ${e.periodNo} (${e.startTime}-${e.endTime}) ในข้อมูลปัจจุบัน`,
+        slotLabel,
+      );
+    } else if (periodMap.get(e.periodId)!.isLunch) {
+      const livePeriod = periodMap.get(e.periodId)!;
+      const label = `คาบ ${livePeriod.periodNo} (${livePeriod.startTime}-${livePeriod.endTime})`;
+      recordRefIssue(
+        `period-lunch:${e.periodId}`,
+        "period",
+        e.periodId,
+        label,
+        `คาบเรียนเดิมที่ ${livePeriod.periodNo} (${livePeriod.startTime}-${livePeriod.endTime}) ปัจจุบันถูกตั้งเป็นคาบพักกลางวัน`,
+        slotLabel,
+        "LUNCH_PERIOD_CONFLICT",
+      );
     }
 
-    if (e.teacherId !== null) {
-      const teacherKey = `${e.dayOfWeek}-${e.periodNo}-${e.teacherId}`;
-      teacherSlots.set(teacherKey, (teacherSlots.get(teacherKey) ?? 0) + 1);
-      if (teacherSlots.get(teacherKey) === 2) {
-        issues.push({
-          type: "error",
-          message: `ครู "${e.teacherName ?? e.teacherId}" สอน 2 ห้องพร้อมกัน`,
-          detail: `วันที่ ${e.dayOfWeek} คาบ ${e.periodNo}`,
-        });
+    const entryGroups = e.groups.length > 0
+      ? e.groups
+      : [{ classGroupId: e.primaryClassGroupId, classGroupName: e.primaryClassGroupName }];
+    const checkedGroupIds = new Set<number>();
+    for (const g of entryGroups) {
+      if (g.classGroupId !== null) checkedGroupIds.add(g.classGroupId);
+      if (g.classGroupId === null || !groupMap.has(g.classGroupId)) {
+        recordRefIssue(
+          `classGroup:${g.classGroupId ?? g.classGroupName}`,
+          "classGroup",
+          g.classGroupId,
+          g.classGroupName,
+          `ไม่พบกลุ่มเรียนเดิม "${g.classGroupName}" ในข้อมูลปัจจุบัน`,
+          slotLabel,
+        );
       }
     }
-
-    for (const g of e.groups) {
-      const gKey = `${e.dayOfWeek}-${e.periodNo}-${g.classGroupId ?? g.classGroupName}`;
-      groupSlots.set(gKey, (groupSlots.get(gKey) ?? 0) + 1);
-      if (groupSlots.get(gKey) === 2) {
-        issues.push({
-          type: "error",
-          message: `กลุ่มเรียน "${g.classGroupName}" มีคาบเรียนซ้อนกัน`,
-          detail: `วันที่ ${e.dayOfWeek} คาบ ${e.periodNo}`,
-        });
-      }
+    if (
+      e.primaryClassGroupId !== null &&
+      !checkedGroupIds.has(e.primaryClassGroupId) &&
+      !groupMap.has(e.primaryClassGroupId)
+    ) {
+      recordRefIssue(
+        `classGroup:${e.primaryClassGroupId}`,
+        "classGroup",
+        e.primaryClassGroupId,
+        e.primaryClassGroupName,
+        `ไม่พบกลุ่มเรียนเดิม "${e.primaryClassGroupName}" ในข้อมูลปัจจุบัน`,
+        slotLabel,
+      );
     }
   }
 
-  const blockers = issues.length > 0 ? ["VALIDATION_ERRORS"] : [];
-  return { ready: blockers.length === 0, blockers, errors: issues.length, issues };
+  // Map snapshot entries into the exact shape consumed by the shared validateTimetable engine.
+  const syntheticRoomIds = new Map<string, number>();
+  let nextSyntheticRoomId = -100000;
+  const syntheticSchedules = entries.map((e, idx) => {
+    const periodId = e.periodId ?? -(10000 + e.periodNo);
+    let roomId = e.roomId;
+    if (roomId === null) {
+      roomId = syntheticRoomIds.get(e.roomName) ?? nextSyntheticRoomId--;
+      syntheticRoomIds.set(e.roomName, roomId);
+    }
+    const primaryGroupId = e.primaryClassGroupId ?? e.groups[0]?.classGroupId ?? -(200000 + idx);
+    const liveRoom = e.roomId !== null ? roomMap.get(e.roomId) : undefined;
+    const livePeriod = e.periodId !== null ? periodMap.get(e.periodId) : undefined;
+    const liveTeacher = e.teacherId !== null ? teacherMap.get(e.teacherId) : undefined;
+    const livePrimaryGroup = groupMap.get(primaryGroupId);
+
+    const groups = e.groups.map((g, gIdx) => {
+      const gid = g.classGroupId ?? -(300000 + idx * 100 + gIdx);
+      const liveG = g.classGroupId !== null ? groupMap.get(g.classGroupId) : undefined;
+      return {
+        classGroupId: gid,
+        classGroup: {
+          id: gid,
+          name: liveG?.name ?? g.classGroupName,
+        },
+      };
+    });
+
+    return {
+      id: -(idx + 1),
+      workspaceId,
+      dayOfWeek: e.dayOfWeek,
+      periodId,
+      roomId,
+      teacherId: e.teacherId,
+      subjectId: e.subjectId ?? -1,
+      classGroupId: primaryGroupId,
+      room: { name: liveRoom?.name ?? e.roomName },
+      period: { id: periodId, periodNo: livePeriod?.periodNo ?? e.periodNo },
+      teacher: e.teacherId !== null ? { name: liveTeacher?.name ?? e.teacherName ?? String(e.teacherId) } : null,
+      classGroup: { id: primaryGroupId, name: livePrimaryGroup?.name ?? e.primaryClassGroupName },
+      groups,
+    };
+  });
+
+  const nonLunchPeriods = periods.filter(p => !p.isLunch);
+  const virtualClient = {
+    schedule: { findMany: async () => syntheticSchedules },
+    subject: { findMany: async () => subjects },
+    classGroup: { findMany: async () => classGroups },
+    period: {
+      findMany: async (args?: { where?: { isLunch?: boolean } }) =>
+        args?.where?.isLunch === false ? nonLunchPeriods : periods,
+    },
+    lockedSlot: {
+      findMany: async (args?: { where?: { classGroupId?: { in?: number[] } } }) => {
+        const ids = args?.where?.classGroupId?.in;
+        if (!ids) return lockedSlots;
+        const allowed = new Set(ids);
+        return lockedSlots.filter(l => allowed.has(l.classGroupId));
+      },
+    },
+  } as unknown as Pick<WorkspaceQueries, "schedule" | "subject" | "classGroup" | "period" | "lockedSlot">;
+
+  const baseValidation = await validateTimetable(virtualClient);
+  if (!baseValidation || !("publicationReadiness" in baseValidation)) {
+    throw new PublicationError(500, "VALIDATION_UNAVAILABLE", "ไม่สามารถตรวจตารางได้ในขณะนี้");
+  }
+
+  const missingReferences: MissingReferenceDetail[] = [];
+  const referenceIssues: PublicationValidationIssue[] = [];
+  for (const item of missingRefMap.values()) {
+    const detail = formatSlotDetail(item.slots);
+    if (item.code === "MISSING_REFERENCE") {
+      missingReferences.push({
+        referenceType: item.referenceType,
+        referenceId: item.referenceId,
+        label: item.label,
+        message: item.message,
+        detail,
+      });
+    }
+    referenceIssues.push({
+      type: "error",
+      code: item.code,
+      referenceType: item.referenceType,
+      referenceId: item.referenceId,
+      message: item.message,
+      detail,
+    });
+  }
+
+  const issues: PublicationValidationIssue[] = [...referenceIssues, ...baseValidation.issues];
+  const errors = issues.filter(i => i.type === "error").length;
+  const warnings = issues.filter(i => i.type === "warning").length;
+  const missingPeriods = baseValidation.missingPeriods;
+  const valid = errors === 0;
+  const complete = missingPeriods === 0;
+
+  const blockers: string[] = [];
+  if (entries.length === 0) blockers.push("EMPTY_TIMETABLE");
+  if (!valid) blockers.push("VALIDATION_ERRORS");
+  if (missingReferences.length > 0) blockers.push("MISSING_REFERENCES");
+  if (!complete) blockers.push("MISSING_PERIODS");
+
+  return {
+    issues,
+    errors,
+    warnings,
+    valid,
+    complete,
+    missingPeriods,
+    missingReferences,
+    reconciliationWarnings: Array.from(missingRefMap.values()).map(item => item.message),
+    publicationReadiness: {
+      ready: blockers.length === 0,
+      blockers,
+    },
+  };
 }
 
 function actorFields(actor: PublicationActor, prefix: "createdBy" | "publishedBy" | "actor") {
@@ -252,10 +499,7 @@ export async function createDraftVersion(
   return root.$transaction(async tx => {
     const entries = await loadCurrentDraftEntries(tx, workspaceId);
     const contentHash = computeDraftFingerprint(entries);
-    const validation = await validateTimetable(makeScopedValidationClient(tx, workspaceId));
-    if (!validation || !("publicationReadiness" in validation)) {
-      throw new PublicationError(500, "VALIDATION_UNAVAILABLE", "ไม่สามารถตรวจตารางได้ในขณะนี้");
-    }
+    const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries);
 
     const activePub = await tx.workspacePublication.findUnique({
       where: { workspaceId },
@@ -271,6 +515,7 @@ export async function createDraftVersion(
       missingPeriods: validation.missingPeriods,
       ready: validation.publicationReadiness.ready,
       blockers: validation.publicationReadiness.blockers,
+      missingReferenceCount: validation.missingReferences.length,
     };
 
     const created = await tx.scheduleVersion.create({
@@ -412,7 +657,8 @@ export async function publishDraftVersion(
         );
       }
 
-      // Re-validate the exact data being published inside the same transaction.
+      // Re-validate the exact draft entries being published inside the same transaction
+      // against current workspace master data, calendar/internship rules, and subject requirements.
       if (draft.restoredFromVersionId === null) {
         const liveEntries = await loadCurrentDraftEntries(tx, workspaceId);
         const liveHash = computeDraftFingerprint(liveEntries);
@@ -423,32 +669,25 @@ export async function publishDraftVersion(
             "ตารางที่กำลังแก้มีการเปลี่ยนแปลงหลังบันทึกฉบับร่างนี้ กรุณาสร้างร่างใหม่และตรวจความพร้อมอีกครั้ง",
           );
         }
-        const validation = await validateTimetable(makeScopedValidationClient(tx, workspaceId));
-        if (!validation || !("publicationReadiness" in validation) || !validation.publicationReadiness.ready) {
-          throw new PublicationError(
-            422,
-            "VALIDATION_FAILED",
-            "ตารางยังไม่พร้อมเผยแพร่ กรุณาแก้ไขข้อผิดพลาดและคาบที่ขาดก่อนเผยแพร่",
-            validation && "publicationReadiness" in validation
-              ? {
-                  blockers: validation.publicationReadiness.blockers,
-                  errors: validation.errors,
-                  missingPeriods: validation.missingPeriods,
-                  issues: validation.issues,
-                }
-              : undefined,
-          );
-        }
-      } else {
-        const snapCheck = validateSnapshotEntriesForPublish(draft.entries);
-        if (!snapCheck.ready) {
-          throw new PublicationError(
-            422,
-            "VALIDATION_FAILED",
-            "ฉบับร่างที่ย้อนกลับยังมีข้อผิดพลาดและยังไม่พร้อมเผยแพร่",
-            { blockers: snapCheck.blockers, errors: snapCheck.errors, issues: snapCheck.issues },
-          );
-        }
+      }
+
+      const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, draft.entries);
+      if (!validation.publicationReadiness.ready) {
+        throw new PublicationError(
+          422,
+          "VALIDATION_FAILED",
+          draft.restoredFromVersionId === null
+            ? "ตารางยังไม่พร้อมเผยแพร่ กรุณาแก้ไขข้อผิดพลาดและคาบที่ขาดก่อนเผยแพร่"
+            : "ฉบับร่างที่ย้อนกลับไม่ผ่านกฎปัจจุบัน กรุณาแก้ไขวันหยุด คาบที่ขาด หรือข้อมูลอ้างอิงที่หายก่อนเผยแพร่",
+          {
+            blockers: validation.publicationReadiness.blockers,
+            errors: validation.errors,
+            warnings: validation.warnings,
+            missingPeriods: validation.missingPeriods,
+            issues: validation.issues,
+            missingReferences: validation.missingReferences,
+          },
+        );
       }
 
       const now = new Date();
@@ -540,42 +779,18 @@ export async function rollbackToVersionAsDraft(
     });
     const versionNo = await nextVersionNo(tx, workspaceId);
 
-    // Check whether master data referenced in the historical snapshot has changed or been deleted.
-    const [teachers, rooms, subjects, periods, groups] = await Promise.all([
-      tx.teacher.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
-      tx.room.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
-      tx.subject.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
-      tx.period.findMany({ where: { workspaceId }, select: { id: true, periodNo: true, startTime: true, endTime: true } }),
-      tx.classGroup.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
-    ]);
-    const teacherMap = new Map(teachers.map(t => [t.id, t]));
-    const roomMap = new Map(rooms.map(r => [r.id, r]));
-    const subjectMap = new Map(subjects.map(s => [s.id, s]));
-    const periodMap = new Map(periods.map(p => [p.id, p]));
-    const groupMap = new Map(groups.map(g => [g.id, g]));
+    const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, source.entries);
+    const validationSummary = {
+      valid: validation.valid,
+      complete: validation.complete,
+      errors: validation.errors,
+      warnings: validation.warnings,
+      missingPeriods: validation.missingPeriods,
+      ready: validation.publicationReadiness.ready,
+      blockers: validation.publicationReadiness.blockers,
+      missingReferenceCount: validation.missingReferences.length,
+    };
 
-    const warningsSet = new Set<string>();
-    for (const e of source.entries) {
-      if (e.teacherId !== null && !teacherMap.has(e.teacherId)) {
-        warningsSet.add(`ไม่พบครูเดิม "${e.teacherName ?? e.teacherId}" ในข้อมูลปัจจุบัน`);
-      }
-      if (e.roomId !== null && !roomMap.has(e.roomId)) {
-        warningsSet.add(`ไม่พบห้องเรียนเดิม "${e.roomName}" ในข้อมูลปัจจุบัน`);
-      }
-      if (e.subjectId !== null && !subjectMap.has(e.subjectId)) {
-        warningsSet.add(`ไม่พบรายวิชาเดิม "${e.subjectName}" ในข้อมูลปัจจุบัน`);
-      }
-      if (e.periodId !== null && !periodMap.has(e.periodId)) {
-        warningsSet.add(`ไม่พบคาบเรียนเดิมที่ ${e.periodNo} (${e.startTime}-${e.endTime}) ในข้อมูลปัจจุบัน`);
-      }
-      for (const g of e.groups) {
-        if (g.classGroupId !== null && !groupMap.has(g.classGroupId)) {
-          warningsSet.add(`ไม่พบกลุ่มเรียนเดิม "${g.classGroupName}" ในข้อมูลปัจจุบัน`);
-        }
-      }
-    }
-
-    const snapValidation = validateSnapshotEntriesForPublish(source.entries);
     const created = await tx.scheduleVersion.create({
       data: {
         workspaceId,
@@ -584,15 +799,7 @@ export async function rollbackToVersionAsDraft(
         basedOnVersionId: activePub?.versionId ?? null,
         restoredFromVersionId: source.id,
         contentHash: source.contentHash,
-        validationSummary: JSON.stringify({
-          valid: snapValidation.errors === 0,
-          complete: snapValidation.ready,
-          errors: snapValidation.errors,
-          warnings: warningsSet.size,
-          missingPeriods: 0,
-          ready: snapValidation.ready,
-          blockers: snapValidation.blockers,
-        }),
+        validationSummary: JSON.stringify(validationSummary),
         changeSummary: changeSummary ?? `ย้อนกลับจากฉบับที่ ${source.versionNo}`,
       },
       select: {
@@ -657,7 +864,9 @@ export async function rollbackToVersionAsDraft(
         details: JSON.stringify({
           sourceVersionNo: source.versionNo,
           newVersionNo: created.versionNo,
-          reconciliationWarnings: Array.from(warningsSet),
+          ready: validationSummary.ready,
+          blockers: validationSummary.blockers,
+          reconciliationWarnings: validation.reconciliationWarnings,
         }),
       },
     });
@@ -667,9 +876,12 @@ export async function rollbackToVersionAsDraft(
         ...created,
         status: "DRAFT" as VersionStatus,
         entryCount: source.entries.length,
+        validationSummary,
       },
       activePublishedVersionId: activePub?.versionId ?? null,
-      reconciliationWarnings: Array.from(warningsSet),
+      reconciliationWarnings: validation.reconciliationWarnings,
+      missingReferences: validation.missingReferences,
+      validation,
     };
   }, { timeout: 30000 });
 }
