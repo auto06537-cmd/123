@@ -1,0 +1,73 @@
+import { NextRequest, NextResponse } from "next/server";
+import { denyUnlessAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { readJsonBody, RequestBodyError } from "@/lib/request-json";
+import { isObject, positiveInt } from "@/app/api/schedules/data";
+
+type Context = { params: { id: string } };
+
+function reply(body: object, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function GET(req: NextRequest, { params }: Context) {
+  const denied = await denyUnlessAdmin(req);
+  if (denied) return denied;
+  const id = positiveInt(params.id);
+  if (!id) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
+  try {
+    const group = await prisma.classGroup.findUnique({
+      where: { id },
+      select: { subjectRequirements: { select: { subjectId: true, periodsPerWeek: true } } },
+    });
+    if (!group) return reply({ error: "ไม่พบกลุ่มเรียน" }, 404);
+    const subjects = await prisma.subject.findMany({
+      orderBy: { code: "asc" },
+      select: { id: true, code: true, name: true, periodsPerWeek: true },
+    });
+    return reply({ subjects, requirements: group.subjectRequirements });
+  } catch {
+    return reply({ error: "อ่านรายวิชาของกลุ่มไม่ได้" }, 500);
+  }
+}
+
+export async function PUT(req: NextRequest, { params }: Context) {
+  const denied = await denyUnlessAdmin(req);
+  if (denied) return denied;
+  const id = positiveInt(params.id);
+  if (!id) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
+  try {
+    const body = await readJsonBody(req, 64 * 1024);
+    if (!isObject(body) || !Array.isArray(body.requirements) || body.requirements.length > 500) {
+      return reply({ error: "รายการรายวิชาไม่ถูกต้อง" }, 400);
+    }
+    const requirements = new Map<number, number>();
+    for (const row of body.requirements) {
+      const subjectId = isObject(row) && positiveInt(row.subjectId);
+      const count = isObject(row) && positiveInt(row.periodsPerWeek);
+      if (!subjectId || !count || requirements.has(subjectId)) {
+        return reply({ error: "รายการวิชาซ้ำหรือจำนวนคาบไม่ถูกต้อง" }, 400);
+      }
+      requirements.set(subjectId, count);
+    }
+    return await prisma.$transaction(async tx => {
+      if (!await tx.classGroup.findUnique({ where: { id }, select: { id: true } })) {
+        return reply({ error: "ไม่พบกลุ่มเรียน" }, 404);
+      }
+      if (requirements.size) {
+        const subjects = await tx.subject.count({ where: { id: { in: [...requirements.keys()] } } });
+        if (subjects !== requirements.size) return reply({ error: "ไม่พบวิชาบางรายการ" }, 422);
+      }
+      await tx.classGroupSubject.deleteMany({ where: { classGroupId: id } });
+      if (requirements.size) {
+        await tx.classGroupSubject.createMany({
+          data: [...requirements].map(([subjectId, periodsPerWeek]) => ({ classGroupId: id, subjectId, periodsPerWeek })),
+        });
+      }
+      return reply({ ok: true, configured: requirements.size > 0 });
+    });
+  } catch (error) {
+    if (error instanceof RequestBodyError) return reply({ error: error.message }, error.status);
+    return reply({ error: "บันทึกรายวิชาของกลุ่มไม่ได้" }, 500);
+  }
+}

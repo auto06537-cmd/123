@@ -14,6 +14,7 @@ export default function SubjectsPage() {
   const [form, setForm] = useState({ code: "", name: "", periodsPerWeek: "", isCommon: false });
   const [editId, setEditId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const load = () => fetch("/api/subjects").then((r) => r.json()).then(setSubjects);
   useEffect(() => { load(); }, []);
@@ -33,7 +34,17 @@ export default function SubjectsPage() {
 
   const del = async (id: number) => {
     if (!confirm("ลบรายวิชานี้?")) return;
-    await fetch(`/api/subjects/${id}`, { method: "DELETE" }); load();
+    setDeleteError("");
+    try {
+      const response = await fetch(`/api/subjects/${id}`, { method: "DELETE" });
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error);
+      }
+      load();
+    } catch (error) {
+      setDeleteError(error instanceof Error && error.message ? error.message : "ลบรายวิชาไม่ได้");
+    }
   };
 
   const edit = (s: Subject) => {
@@ -47,6 +58,8 @@ export default function SubjectsPage() {
         <h1 className="text-2xl font-semibold text-gray-800">รายวิชา</h1>
         <p className="text-gray-500 text-sm mt-1">จัดการรายวิชาและจำนวนคาบต่อสัปดาห์</p>
       </div>
+
+      {deleteError && <p role="alert" className="mb-4 text-sm text-red-700">{deleteError}</p>}
 
       {/* Form */}
       <div className="bg-white rounded-xl border border-gray-100 p-5 mb-6">

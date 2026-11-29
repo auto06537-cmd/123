@@ -4,6 +4,7 @@ const { stripTypeScriptTypes } = require("node:module");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
+const requirements = require("../../../lib/group-subject-requirements.ts");
 
 function load(file, bindings, exported) {
   const source = readFileSync(join(__dirname, file), "utf8")
@@ -30,10 +31,10 @@ function lesson(group, periodId, linked = [], teacherId = 1) {
   };
 }
 
-function fixture(schedules) {
+function fixture(schedules, classGroups = groups) {
   let scheduleReads = 0;
   const bindings = {
-    URL, ...helpers,
+    URL, ...helpers, ...requirements,
     denyUnlessAdmin: async () => null,
     NextResponse: { json: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
     prisma: {
@@ -44,7 +45,7 @@ function fixture(schedules) {
         return schedules;
       } },
       subject: { findMany: async () => [subject] },
-      classGroup: { findMany: async () => groups },
+      classGroup: { findMany: async () => classGroups },
       period: { findMany: async () => [] },
       lockedSlot: { findMany: async () => [] },
     },
@@ -123,4 +124,14 @@ test("two distinct shared slots satisfy both groups without counting membership 
   assert.equal(result.valid, true);
   assert.equal(result.complete, true);
   assert.equal(result.missingPeriods, 0);
+});
+
+test("uses the configured weekly requirement and reports paired mismatches", async () => {
+  const configured = groups.map(group => ({ ...group, subjectRequirements: [
+    { subjectId: 1, periodsPerWeek: group.id === 1 ? 1 : 3 },
+  ] }));
+  const result = await fixture([lesson(groups[0], 1, [groups[1]])], configured).get("?classGroupId=2");
+  assert.equal(result.issues.find(item => item.code === "MISSING_PERIODS").missingPeriods, 2);
+  assert.equal(result.issues.find(item => item.code === "PAIRED_REQUIREMENT_MISMATCH").type, "error");
+  assert.equal(result.valid, false);
 });

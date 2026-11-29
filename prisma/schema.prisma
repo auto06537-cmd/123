@@ -18,6 +18,7 @@ model Subject {
   schedules      Schedule[]
   lockedSlots    LockedSlot[]
   teacherSubjects TeacherSubject[]
+  groupRequirements ClassGroupSubject[]
 }
 
 model Room {
@@ -34,6 +35,7 @@ model ClassGroup {
   year         Int          @default(1)  // ชั้นปี เช่น 1, 2, 3
   pairKey      String?                   // กลุ่มที่เรียนวิชาสามัญร่วมกัน เช่น "1A" คู่กัน
   scheduleGroups ScheduleGroup[]
+  subjectRequirements ClassGroupSubject[]
   maxEndPeriod Int?
   createdAt    DateTime     @default(now())
   schedules    Schedule[]
@@ -209,4 +211,15 @@ model WorkspaceInvitation {
 
   @@index([workspaceId, email, status])
   @@index([email, status])
+}
+
+model ClassGroupSubject {
+  classGroupId   Int
+  subjectId      Int
+  periodsPerWeek Int
+  classGroup     ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+  subject        Subject    @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@id([classGroupId, subjectId])
+  @@index([subjectId])
 }

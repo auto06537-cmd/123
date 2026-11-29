@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { pairedRequirementMismatch, requiredPeriodsByGroup, requirementSignature } from "./group-subject-requirements";
 
 const DAYS = [1, 2, 3, 4, 5];
 
@@ -23,8 +24,9 @@ interface Unplaced {
   reason: string;
 }
 
-type Plan<T> = T & { unplaced: Unplaced[] };
+type Plan<T> = T & { unplaced: Unplaced[]; requirements: string };
 type AssignmentMap = Map<number, Assignment[]>;
+type PendingPlan<T> = T & { unplaced?: Unplaced[]; requirements?: string };
 type Db = Prisma.TransactionClient;
 
 function slot(day: number, period: number, resource: number) {
@@ -36,7 +38,7 @@ function groupIdsFor(row: Assignment) {
 }
 
 async function loadState(db: Db, targets: number[]) {
-  const groups = await db.classGroup.findMany({ where: { id: { in: targets } } });
+  const groups = await db.classGroup.findMany({ where: { id: { in: targets } }, include: { subjectRequirements: true } });
   const subjects = await db.subject.findMany({ include: { teacherSubjects: true } });
   const rooms = await db.room.findMany();
   const periods = await db.period.findMany({ orderBy: { periodNo: "asc" } });
@@ -98,6 +100,7 @@ async function loadState(db: Db, targets: number[]) {
 
   return {
     groups, subjects, rooms, periods, subjectById, replaceIds, retained,
+    requirements: requiredPeriodsByGroup(groups, subjects),
     reserve, groupFree, teacherFree, roomFree, groupSlots,
   };
 }
@@ -125,6 +128,18 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
   }
 
   function scheduleSubject(ids: number[], subject: typeof state.subjects[number]) {
+    const targets = ids.map(id => state.requirements.get(id)?.get(subject.id) ?? 0);
+    const required = targets[0];
+    if (targets.some(target => target !== required)) {
+      for (const [index, target] of targets.entries()) {
+        if (target > 0) unplaced.push({
+          groupIds: [ids[index]], subjectId: subject.id, subjectName: subject.name,
+          missingPeriods: target, reason: pairedRequirementMismatch,
+        });
+      }
+      return;
+    }
+    if (required <= 0) return;
     const report = (missingPeriods: number, reason: string) => {
       if (missingPeriods > 0) unplaced.push({
         groupIds: ids, subjectId: subject.id, subjectName: subject.name, missingPeriods, reason,
@@ -134,7 +149,7 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
       .filter(({ row, groupIds }) => row.subjectId === subject.id && groupIds.includes(id))
       .map(({ row }) => `${row.dayOfWeek}-${row.periodId}`)));
     const completed = [...retainedSlots[0]].filter((key) => retainedSlots.every((set) => set.has(key))).length;
-    let remaining = subject.periodsPerWeek - completed;
+    let remaining = required - completed;
     if (remaining <= 0) return;
 
     const paired = ids.length === 2;
@@ -247,12 +262,12 @@ async function generate(groupIds: number[], pairs: number[][]): Promise<Plan<Ass
       if (!paired || !subject.isCommon) scheduleSubject([id], subject);
     }
   }
-  return Object.assign(plan, { unplaced });
+  return Object.assign(plan, { unplaced, requirements: requirementSignature(state.requirements) });
 }
 
 export async function generateSchedule(classGroupId: number) {
   const plan = await generate([classGroupId], []);
-  return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced });
+  return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced, requirements: plan.requirements });
 }
 
 export async function generateSchedulePaired(pairs: number[][]) {
@@ -263,11 +278,11 @@ export async function generateSchedulePaired(pairs: number[][]) {
   return generate(groupIds, pairs);
 }
 
-export async function saveSchedule(classGroupId: number, assignments: Assignment[] & { unplaced?: Unplaced[] }) {
-  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), { unplaced: assignments.unplaced }));
+export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>) {
+  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), { unplaced: assignments.unplaced, requirements: assignments.requirements }));
 }
 
-export async function saveAllSchedules(plan: AssignmentMap & { unplaced?: Unplaced[] }) {
+export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>) {
   if (plan.unplaced?.length) {
     const details = plan.unplaced.map((item) =>
       `${item.subjectName} (กลุ่ม ${item.groupIds.join(", ")}): ขาด ${item.missingPeriods} คาบ — ${item.reason}`);
@@ -279,7 +294,7 @@ export async function saveAllSchedules(plan: AssignmentMap & { unplaced?: Unplac
   const assignments: Assignment[] = [];
   const validId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2147483647;
   for (const [id, rows] of plan) {
-    if (!validId(id) || !rows.length) throw new Error(`Invalid group or empty schedule: ${id}`);
+    if (!validId(id) || (!rows.length && plan.requirements === undefined)) throw new Error(`Invalid group or empty schedule: ${id}`);
     for (const row of rows) {
       const ids = groupIdsFor(row);
       if (!ids.includes(id) || new Set(ids).size !== ids.length ||
@@ -294,11 +309,14 @@ export async function saveAllSchedules(plan: AssignmentMap & { unplaced?: Unplac
 
   await prisma.$transaction(async (tx) => {
     const state = await loadState(tx, targets);
+    if (plan.requirements !== undefined && requirementSignature(state.requirements) !== plan.requirements) {
+      throw new Error("Schedule requirements changed");
+    }
     for (const row of assignments) {
       const ids = groupIdsFor(row);
       const { dayOfWeek: day, periodId, roomId, teacherId } = row;
       const subject = state.subjectById.get(row.subjectId);
-      if (!subject || !ids.every((id) => state.groupFree(id, day, periodId)) ||
+      if (!subject || !ids.every((id) => state.requirements.get(id)?.has(row.subjectId) && state.groupFree(id, day, periodId)) ||
         !state.roomFree(roomId, day, periodId) ||
         (row.pairedMode !== undefined && (!subject.isCommon || subject.pairedMode !== row.pairedMode || teacherId === undefined)) ||
         (row.sharedGroupId !== undefined && row.pairedMode !== "SHARED_ROOM") ||

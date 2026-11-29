@@ -3,11 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { positiveInt, scheduleInclude } from "../schedules/data";
 
+import { pairedRequirementMismatch, requiredPeriodsByGroup } from "@/lib/group-subject-requirements";
+
 interface Issue {
   type: "error" | "warning";
   message: string;
   detail?: string;
-  code?: "GROUP_CONFLICT" | "MISSING_PERIODS";
+  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH";
   groupId?: number;
   subjectId?: number;
   scheduledPeriods?: number;
@@ -44,6 +46,7 @@ export async function GET(req: NextRequest) {
   const subjects = await prisma.subject.findMany();
   const allGroups = await prisma.classGroup.findMany({
     orderBy: [{ year: "asc" }, { name: "asc" }, { id: "asc" }],
+    include: { subjectRequirements: true },
   });
   const classGroups = classGroupId === undefined ? allGroups : allGroups.filter(group => group.id === classGroupId);
   if (classGroupId !== undefined && !classGroups.length) {
@@ -115,6 +118,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const requirements = requiredPeriodsByGroup(allGroups, subjects);
+
   // Count actual timetable slots once per group, including shared lessons.
   const groupSlotEntries = new Map<number, Map<string, Schedule[]>>();
   const subjectSlots = new Map<number, Map<number, Set<string>>>();
@@ -152,7 +157,8 @@ export async function GET(req: NextRequest) {
     }
     for (const subject of subjects) {
       const count = subjectSlots.get(group.id)?.get(subject.id)?.size ?? 0;
-      const missing = subject.periodsPerWeek - count;
+      const required = requirements.get(group.id)?.get(subject.id) ?? 0;
+      const missing = required - count;
       if (missing <= 0) continue;
       issues.push({
         type: "warning",
@@ -160,9 +166,9 @@ export async function GET(req: NextRequest) {
         groupId: group.id,
         subjectId: subject.id,
         scheduledPeriods: count,
-        requiredPeriods: subject.periodsPerWeek,
+        requiredPeriods: required,
         missingPeriods: missing,
-        message: `ห้อง ${group.name} วิชา "${subject.name}" จัดได้ ${count}/${subject.periodsPerWeek} คาบ`,
+        message: `ห้อง ${group.name} วิชา "${subject.name}" จัดได้ ${count}/${required} คาบ`,
         detail: count === 0 ? `ยังไม่มีคาบในตาราง · ขาด ${missing} คาบ` : `จำนวนคาบยังไม่ครบ · ขาด ${missing} คาบ`,
       });
     }
@@ -183,6 +189,18 @@ export async function GET(req: NextRequest) {
       const [first, second] = members.slice(index, index + 2);
       if (classGroupId !== undefined && first.id !== classGroupId && second.id !== classGroupId) continue;
       for (const subject of commonSubjects) {
+        const requiredFor = (id: number) => requirements.get(id)?.get(subject.id) ?? 0;
+        if (requiredFor(first.id) !== requiredFor(second.id)) {
+          issues.push({
+            type: "error",
+            code: "PAIRED_REQUIREMENT_MISMATCH",
+            subjectId: subject.id,
+            message: `${pairedRequirementMismatch}: "${subject.name}"`,
+            detail: `${first.name} ${requiredFor(first.id)} คาบ · ${second.name} ${requiredFor(second.id)} คาบ`,
+          });
+          continue;
+        }
+        if (requiredFor(first.id) === 0) continue;
         const slotsFor = (id: number) => schedules.filter(s => belongsTo(s, id) && s.subjectId === subject.id)
           .map(s => `${s.dayOfWeek}-${s.periodId}`).sort().join(",");
         if (slotsFor(first.id) === slotsFor(second.id)) continue;

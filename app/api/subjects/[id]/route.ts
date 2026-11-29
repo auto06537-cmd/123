@@ -33,6 +33,9 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
     if (!await tx.subject.findUnique({ where: { id } })) {
       return NextResponse.json({ error: "ไม่พบรายวิชา" }, { status: 404 });
     }
+    if (await tx.classGroupSubject.findFirst({ where: { subjectId: id }, select: { classGroupId: true } })) {
+      return NextResponse.json({ error: "วิชานี้อยู่ในรายการที่กลุ่มต้องเรียน กรุณานำออกจากรายการของกลุ่มก่อนลบ" }, { status: 409 });
+    }
     await tx.schedule.deleteMany({ where: { subjectId: id } });
     await tx.lockedSlot.deleteMany({ where: { subjectId: id } });
     await tx.subject.delete({ where: { id } });

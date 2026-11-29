@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import GroupSubjectRequirements from "@/components/GroupSubjectRequirements";
 
 interface ClassGroup { id: number; name: string; year: number; pairKey: string | null; maxEndPeriod: number | null; }
 
@@ -7,6 +8,7 @@ export default function ClassGroupsPage() {
   const [groups, setGroups] = useState<ClassGroup[]>([]);
   const [form, setForm] = useState({ name: "", year: "1", pairKey: "", maxEndPeriod: "" });
   const [editId, setEditId] = useState<number | null>(null);
+  const [requirementsGroup, setRequirementsGroup] = useState<ClassGroup | null>(null);
 
   const load = () => fetch("/api/classgroups").then((r) => r.json()).then(setGroups);
   useEffect(() => { load(); }, []);
@@ -20,7 +22,9 @@ export default function ClassGroupsPage() {
 
   const del = async (id: number) => {
     if (!confirm("ลบห้องนักเรียนนี้?")) return;
-    await fetch(`/api/classgroups/${id}`, { method: "DELETE" }); load();
+    const response = await fetch(`/api/classgroups/${id}`, { method: "DELETE" });
+    if (response.ok && requirementsGroup?.id === id) setRequirementsGroup(null);
+    load();
   };
 
   // จัดกลุ่มตามชั้นปี เพื่อแสดงผล
@@ -81,6 +85,10 @@ export default function ClassGroupsPage() {
         </div>
       </div>
 
+      {requirementsGroup && (
+        <GroupSubjectRequirements key={requirementsGroup.id} groupId={requirementsGroup.id} groupName={requirementsGroup.name} />
+      )}
+
       {/* แสดงเป็นกลุ่มตามชั้นปี */}
       {Object.keys(grouped).sort().map((year) => (
         <div key={year} className="mb-5">
@@ -108,6 +116,8 @@ export default function ClassGroupsPage() {
                     <td className="px-5 py-2.5 text-right space-x-2">
                       <button onClick={() => { setEditId(g.id); setForm({ name: g.name, year: String(g.year), pairKey: g.pairKey ?? "", maxEndPeriod: String(g.maxEndPeriod ?? "") }); }}
                         className="text-xs text-indigo-600 hover:underline">แก้ไข</button>
+                      <button onClick={() => setRequirementsGroup(requirementsGroup?.id === g.id ? null : g)}
+                        className="text-xs text-indigo-600 hover:underline">รายวิชาที่ต้องเรียน</button>
                       <button onClick={() => del(g.id)} className="text-xs text-red-500 hover:underline">ลบ</button>
                     </td>
                   </tr>

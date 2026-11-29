@@ -61,3 +61,19 @@ test("workspace metadata checks account and membership references and invitation
   assert.equal(db.prepare("SELECT acceptedByUserId FROM WorkspaceInvitation").get().acceptedByUserId, 5);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
+
+test("per-group subjects are opt-in and reject duplicate, fractional and orphaned rules", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  preexistingData(db);
+  apply(db, "0003_workspace_foundation");
+  const before = db.prepare("SELECT * FROM ScheduleGroup ORDER BY classGroupId").all();
+  apply(db, "0004_class_group_subject_requirements");
+  assert.deepEqual(db.prepare("SELECT * FROM ScheduleGroup ORDER BY classGroupId").all(), before);
+  assert.equal(db.prepare("SELECT count(*) AS total FROM ClassGroupSubject").get().total, 0);
+  assert.throws(() => db.exec("INSERT INTO ClassGroupSubject VALUES (21,8,1.5)"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO ClassGroupSubject VALUES (99,8,1)"), /FOREIGN KEY/);
+  db.exec("INSERT INTO ClassGroupSubject VALUES (21,8,2), (22,8,3)");
+  assert.throws(() => db.exec("INSERT INTO ClassGroupSubject VALUES (21,8,3)"), /UNIQUE/);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});

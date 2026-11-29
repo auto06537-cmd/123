@@ -1,0 +1,95 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+type Subject = { id: number; name: string; code: string; periodsPerWeek: number };
+type Requirement = { subjectId: number; periodsPerWeek: number };
+
+export default function GroupSubjectRequirements({ groupId, groupName }: { groupId: number; groupName: string }) {
+  const [subjects, setSubjects] = useState<Subject[] | null>(null);
+  const [values, setValues] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const endpoint = `/api/classgroups/${groupId}/requirements`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(endpoint, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error("อ่านรายวิชาไม่ได้");
+        return response.json() as Promise<{ subjects: Subject[]; requirements: Requirement[] }>;
+      })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setSubjects(data.subjects);
+        setValues(Object.fromEntries(data.requirements.map(row => [row.subjectId, String(row.periodsPerWeek)])));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("อ่านรายวิชาของกลุ่มไม่ได้ กรุณาเปิดใหม่");
+      });
+    return () => controller.abort();
+  }, [endpoint]);
+
+  async function save() {
+    setError("");
+    setMessage("");
+    setBusy(true);
+    try {
+      const response = await fetch(endpoint, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requirements: Object.entries(values).map(([id, count]) => ({
+          subjectId: Number(id), periodsPerWeek: Number(count),
+        })) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setMessage(data.configured ? "บันทึกรายวิชาเฉพาะกลุ่มแล้ว" : "กลับไปใช้รายวิชาแบบเดิมแล้ว");
+    } catch (failure) {
+      setError(failure instanceof Error && failure.message ? failure.message : "บันทึกรายวิชาไม่ได้");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const total = Object.keys(values).length;
+  const valid = Object.values(values).every(value => /^\d+$/.test(value) && Number(value) > 0 && Number(value) <= 2147483647);
+
+  return (
+    <section className="mb-6 space-y-3 rounded-xl border bg-white p-5">
+      <h2 className="font-medium">รายวิชาที่ต้องเรียน · {groupName}</h2>
+      <p className="text-sm text-gray-600">เลือกวิชาและจำนวนคาบต่อสัปดาห์ หากบันทึกโดยไม่เลือกวิชา ระบบจะใช้จำนวนคาบมาตรฐานของทุกรายวิชา</p>
+      {!subjects && !error && <p role="status">กำลังโหลด…</p>}
+      {subjects?.length === 0 && <p className="text-sm text-gray-600">ยังไม่มีรายวิชาในระบบ</p>}
+      {subjects?.map(subject => (
+        <div key={subject.id} className="flex flex-wrap items-center gap-3 border-t py-2 text-sm">
+          <label className="flex flex-1 items-center gap-2">
+            <input type="checkbox" disabled={busy} checked={Object.hasOwn(values, subject.id)} onChange={event => {
+              setMessage("");
+              if (event.target.checked) setValues({ ...values, [subject.id]: String(subject.periodsPerWeek) });
+              else {
+                const next = { ...values };
+                delete next[subject.id];
+                setValues(next);
+              }
+            }} />
+            {subject.code} · {subject.name}
+          </label>
+          {Object.hasOwn(values, subject.id) && (
+            <input aria-label={`คาบต่อสัปดาห์ ${subject.code}`} type="number" min={1} step={1} disabled={busy}
+              className="w-24 rounded border px-2 py-1" value={values[subject.id]} onChange={event => {
+                setMessage("");
+                setValues({ ...values, [subject.id]: event.target.value });
+              }} />
+          )}
+        </div>
+      ))}
+      {subjects && <button type="button" className="rounded bg-indigo-600 px-4 py-2 text-sm text-white disabled:opacity-40"
+        disabled={busy || !valid || total > 500} onClick={save}>
+        {busy ? "กำลังบันทึก…" : total ? "บันทึกรายวิชาของกลุ่ม" : "ใช้จำนวนคาบมาตรฐาน"}
+      </button>}
+      {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </section>
+  );
+}
