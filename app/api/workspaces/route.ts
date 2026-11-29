@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { denyUnlessAdmin } from "@/lib/auth";
+import { getAppOrigin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getWorkspaceSession } from "@/lib/workspace-session";
+import { getAuthenticatedSession } from "@/lib/workspace-session";
 import { cloneWorkspaceData } from "@/lib/workspace-clone";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject, positiveInt } from "../schedules/data";
@@ -10,29 +10,58 @@ function reply(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+function checkCsrf(req: NextRequest) {
+  const origin = getAppOrigin();
+  if (!origin) return reply({ error: "ระบบยังตั้งค่าไม่พร้อม" }, 503);
+  if (req.headers.get("origin") !== origin.origin) {
+    return reply({ error: "ไม่อนุญาตให้ส่งคำขอจากต้นทางนี้" }, 403);
+  }
+  return null;
+}
+
 export async function GET(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
   try {
-    const session = await getWorkspaceSession(req);
+    const session = await getAuthenticatedSession(req);
     if (!session) return reply({ error: "กรุณาเข้าสู่ระบบ" }, 401);
-    const workspaces = await prisma.workspace.findMany({
-      where: { OR: [{ legacyKey: "legacy" }, { adminOwnerId: session.adminId }] },
-      orderBy: [{ archivedAt: "asc" }, { id: "asc" }],
-      select: { id: true, name: true, archivedAt: true, legacyKey: true },
+
+    if (session.kind === "admin") {
+      const workspaces = await prisma.workspace.findMany({
+        where: { OR: [{ legacyKey: "legacy" }, { adminOwnerId: session.adminId }] },
+        orderBy: [{ archivedAt: "asc" }, { id: "asc" }],
+        select: { id: true, name: true, archivedAt: true, legacyKey: true },
+      });
+      return reply({
+        actorKind: "admin",
+        workspaces: workspaces.map(w => ({ ...w, role: "LEGACY_ADMIN" as const })),
+        activeId: session.active.id,
+      });
+    }
+
+    const memberships = await prisma.workspaceMember.findMany({
+      where: { userId: session.userId },
+      orderBy: [{ workspace: { archivedAt: "asc" } }, { workspaceId: "asc" }],
+      select: {
+        role: true,
+        workspace: { select: { id: true, name: true, archivedAt: true, legacyKey: true } },
+      },
     });
-    return reply({ workspaces, activeId: session.active.id });
+    return reply({
+      actorKind: "user",
+      workspaces: memberships.map(m => ({ ...m.workspace, role: m.role })),
+      activeId: session.active?.id ?? null,
+    });
   } catch {
     return reply({ error: "อ่านชุดงานไม่ได้" }, 503);
   }
 }
 
 export async function POST(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
   try {
-    const session = await getWorkspaceSession(req);
+    const session = await getAuthenticatedSession(req);
     if (!session) return reply({ error: "กรุณาเข้าสู่ระบบ" }, 401);
+    const csrfError = checkCsrf(req);
+    if (csrfError) return csrfError;
+
     const body = await readJsonBody(req, 4096);
     if (!isObject(body) || typeof body.action !== "string") return reply({ error: "คำขอไม่ถูกต้อง" }, 400);
     const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -47,44 +76,133 @@ export async function POST(req: NextRequest) {
     if (action !== "create" && !id) return reply({ error: "รหัสชุดงานไม่ถูกต้อง" }, 400);
 
     return await prisma.$transaction(async tx => {
-      const account = await tx.adminSession.findUnique({
-        where: { tokenHash: session.tokenHash },
-        select: { adminId: true, expiresAt: true },
-      });
-      if (!account || account.expiresAt.getTime() <= Date.now()) return reply({ error: "กรุณาเข้าสู่ระบบ" }, 401);
-      if (action === "create") {
-        const created = await tx.workspace.create({ data: { name, adminOwnerId: account.adminId } });
-        return reply({ id: created.id }, 201);
-      }
-      const workspace = await tx.workspace.findFirst({
-        where: { id, OR: [{ legacyKey: "legacy" }, { adminOwnerId: account.adminId }] },
-      });
-      if (!workspace) return reply({ error: "ไม่พบชุดงาน" }, 404);
-      if (action === "select") {
-        if (workspace.archivedAt) return reply({ error: "เปิดชุดงานนี้ไม่ได้จนกว่าจะกู้คืน" }, 409);
-        await tx.adminSession.update({ where: { tokenHash: session.tokenHash }, data: { activeWorkspaceId: workspace.id } });
+      if (session.kind === "admin") {
+        const account = await tx.adminSession.findUnique({
+          where: { tokenHash: session.tokenHash },
+          select: { adminId: true, expiresAt: true },
+        });
+        if (!account || account.expiresAt.getTime() <= Date.now()) return reply({ error: "กรุณาเข้าสู่ระบบ" }, 401);
+        if (action === "create") {
+          const created = await tx.workspace.create({ data: { name, adminOwnerId: account.adminId } });
+          return reply({ id: created.id }, 201);
+        }
+        const workspace = await tx.workspace.findFirst({
+          where: { id, OR: [{ legacyKey: "legacy" }, { adminOwnerId: account.adminId }] },
+        });
+        if (!workspace) return reply({ error: "ไม่พบชุดงาน" }, 404);
+        if (action === "select") {
+          if (workspace.archivedAt) return reply({ error: "เปิดชุดงานนี้ไม่ได้จนกว่าจะกู้คืน" }, 409);
+          await tx.adminSession.update({ where: { tokenHash: session.tokenHash }, data: { activeWorkspaceId: workspace.id } });
+          return reply({ ok: true });
+        }
+        if (action === "clone") {
+          const copy = await tx.workspace.create({ data: { name, adminOwnerId: account.adminId } });
+          await cloneWorkspaceData(tx, workspace.id, copy.id);
+          return reply({ id: copy.id }, 201);
+        }
+        if (workspace.legacyKey) return reply({ error: "ชุดงานเดิมใช้เป็นค่าเริ่มต้นของระบบ" }, 409);
+        if (action === "deleteEmpty") {
+          if (!workspace.archivedAt || name !== workspace.name) return reply({ error: "เก็บชุดงานเข้าคลังและพิมพ์ชื่อให้ตรงก่อนลบ" }, 409);
+          const scope = { where: { workspaceId: workspace.id } };
+          const counts = await Promise.all([
+            tx.subject.count(scope), tx.room.count(scope), tx.classGroup.count(scope), tx.period.count(scope), tx.teacher.count(scope),
+            tx.workspaceMember.count(scope), tx.workspaceInvitation.count(scope), tx.teacherAccount.count(scope),
+          ]);
+          if (counts.some(count => count > 0)) return reply({ error: "ชุดงานนี้มีข้อมูลและยังลบถาวรไม่ได้ สามารถเก็บเข้าคลังได้" }, 409);
+          await tx.workspace.delete({ where: { id: workspace.id } });
+        } else if (action === "rename") {
+          await tx.workspace.update({ where: { id: workspace.id }, data: { name } });
+        } else if (action === "archive") {
+          await tx.workspace.update({ where: { id: workspace.id }, data: { archivedAt: new Date() } });
+          await tx.adminSession.updateMany({ where: { activeWorkspaceId: workspace.id }, data: { activeWorkspaceId: null } });
+          await tx.userSession.updateMany({ where: { activeWorkspaceId: workspace.id }, data: { activeWorkspaceId: null } });
+        } else if (action === "restore") {
+          await tx.workspace.update({ where: { id: workspace.id }, data: { archivedAt: null } });
+        }
         return reply({ ok: true });
       }
+
+      // Google UserSession path
+      const userSess = await tx.userSession.findUnique({
+        where: { tokenHash: session.tokenHash },
+        select: { userId: true, activeWorkspaceId: true, expiresAt: true },
+      });
+      if (!userSess || userSess.expiresAt.getTime() <= Date.now()) return reply({ error: "กรุณาเข้าสู่ระบบ" }, 401);
+
+      if (action === "create") {
+        const created = await tx.workspace.create({
+          data: { name, createdBy: userSess.userId },
+        });
+        await tx.workspaceMember.create({
+          data: { workspaceId: created.id, userId: userSess.userId, role: "OWNER" },
+        });
+        if (!userSess.activeWorkspaceId) {
+          await tx.userSession.update({
+            where: { tokenHash: session.tokenHash },
+            data: { activeWorkspaceId: created.id },
+          });
+        }
+        return reply({ id: created.id }, 201);
+      }
+
+      const membership = await tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: id!, userId: userSess.userId } },
+        include: { workspace: true },
+      });
+      if (!membership) return reply({ error: "ไม่พบชุดงาน" }, 404);
+      const workspace = membership.workspace;
+
+      if (action === "select") {
+        if (workspace.archivedAt) return reply({ error: "เปิดชุดงานนี้ไม่ได้จนกว่าจะกู้คืน" }, 409);
+        await tx.userSession.update({
+          where: { tokenHash: session.tokenHash },
+          data: { activeWorkspaceId: workspace.id },
+        });
+        return reply({ ok: true });
+      }
+
+      if (membership.role !== "OWNER") {
+        return reply({ error: "เฉพาะเจ้าของชุดงาน (Owner) เท่านั้นที่ดำเนินการนี้ได้" }, 403);
+      }
+
       if (action === "clone") {
-        const copy = await tx.workspace.create({ data: { name, adminOwnerId: account.adminId } });
+        const copy = await tx.workspace.create({
+          data: { name, createdBy: userSess.userId },
+        });
+        await tx.workspaceMember.create({
+          data: { workspaceId: copy.id, userId: userSess.userId, role: "OWNER" },
+        });
         await cloneWorkspaceData(tx, workspace.id, copy.id);
         return reply({ id: copy.id }, 201);
       }
+
       if (workspace.legacyKey) return reply({ error: "ชุดงานเดิมใช้เป็นค่าเริ่มต้นของระบบ" }, 409);
+
       if (action === "deleteEmpty") {
-        if (!workspace.archivedAt || name !== workspace.name) return reply({ error: "เก็บชุดงานเข้าคลังและพิมพ์ชื่อให้ตรงก่อนลบ" }, 409);
+        if (!workspace.archivedAt || name !== workspace.name) {
+          return reply({ error: "เก็บชุดงานเข้าคลังและพิมพ์ชื่อให้ตรงก่อนลบ" }, 409);
+        }
         const scope = { where: { workspaceId: workspace.id } };
         const counts = await Promise.all([
-          tx.subject.count(scope), tx.room.count(scope), tx.classGroup.count(scope), tx.period.count(scope), tx.teacher.count(scope),
-          tx.workspaceMember.count(scope), tx.workspaceInvitation.count(scope),
+          tx.subject.count(scope),
+          tx.room.count(scope),
+          tx.classGroup.count(scope),
+          tx.period.count(scope),
+          tx.teacher.count(scope),
+          tx.workspaceMember.count({ where: { workspaceId: workspace.id, userId: { not: userSess.userId } } }),
+          tx.workspaceInvitation.count(scope),
+          tx.teacherAccount.count(scope),
         ]);
-        if (counts.some(count => count > 0)) return reply({ error: "ชุดงานนี้มีข้อมูลและยังลบถาวรไม่ได้ สามารถเก็บเข้าคลังได้" }, 409);
+        if (counts.some(count => count > 0)) {
+          return reply({ error: "ชุดงานนี้มีข้อมูลและยังลบถาวรไม่ได้ สามารถเก็บเข้าคลังได้" }, 409);
+        }
         await tx.workspace.delete({ where: { id: workspace.id } });
       } else if (action === "rename") {
         await tx.workspace.update({ where: { id: workspace.id }, data: { name } });
       } else if (action === "archive") {
         await tx.workspace.update({ where: { id: workspace.id }, data: { archivedAt: new Date() } });
         await tx.adminSession.updateMany({ where: { activeWorkspaceId: workspace.id }, data: { activeWorkspaceId: null } });
+        await tx.userSession.updateMany({ where: { activeWorkspaceId: workspace.id }, data: { activeWorkspaceId: null } });
       } else if (action === "restore") {
         await tx.workspace.update({ where: { id: workspace.id }, data: { archivedAt: null } });
       }

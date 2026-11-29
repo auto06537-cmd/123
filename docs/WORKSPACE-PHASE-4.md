@@ -81,4 +81,24 @@ Migration นี้เพิ่มตารางใหม่ คงข้อม
 - จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
 - ทดสอบบัญชี Google จริงใน staging เมื่อตั้งค่า OAuth Client แล้ว
 
+## จุดตรวจ B — สมาชิก คำเชิญ และการเลือกชุดงาน
+
+### สิ่งที่เสร็จและไฟล์ที่เปลี่ยน
+- `lib/authorization.ts` และ `lib/authorization.test.cjs`: แยกสิทธิ์ `workspace:read_draft` ออกจาก `workspace:read` และให้ `resolveBusinessWorkspace` ใช้ `workspace:read_draft` (GET/HEAD) / `workspace:write` (method เขียน) เพื่อให้ Viewer เขียนไม่ได้และยังไม่สามารถเข้าถึงตารางร่างหรือ API จัดการข้อมูลได้จนกว่าจะมีฉบับเผยแพร่ใน Phase 6
+- `app/api/workspaces/route.ts`: รองรับทั้ง `admin_session` และ `user_session` โดยสมาชิกเห็นและเลือกได้เฉพาะชุดที่มีสิทธิ์, บัญชี Google ที่สร้างหรือคัดลอกชุดจะได้ `OWNER` ใน `WorkspaceMember` ในธุรกรรมเดียวกัน, สำเนาเริ่มโดยไม่มีสมาชิกหรือคำเชิญจากต้นฉบับ, และคงนโยบายลบถาวรเฉพาะชุดว่างที่เก็บเข้าคลังและยืนยันชื่อ
+- `app/api/workspaces/[id]/members/route.ts`: API ดูรายชื่อสมาชิก/คำเชิญ เปลี่ยนบทบาท และถอนสมาชิก (ใช้ `authorizeWorkspaceAccess(..., "workspace:manage")`, รักษา Owner คนสุดท้ายไว้ไม่ให้ลดสิทธิ์หรือถอนได้, และล้าง `UserSession.activeWorkspaceId` ทันทีเมื่อถอนสมาชิก)
+- `app/api/workspaces/[id]/invitations/route.ts`: API สร้างคำเชิญแบบสุ่ม token (เก็บเฉพาะ SHA-256 `tokenHash`, กำหนดอายุ, คืนลิงก์ให้ Owner คัดลอกไปส่งเอง) และถอนคำเชิญ (`REVOKED`)
+- `app/api/invitations/accept/route.ts`: API รับคำเชิญในธุรกรรมเดียว ตรวจอีเมลที่ Google ยืนยันแล้ว, ตรวจวันหมดอายุ/สถานะ, ใช้ conditional atomic update กันการรับคำเชิญซ้ำพร้อมกัน, และเพิ่มสมาชิกพร้อมตั้งชุดงานที่เปิดอยู่
+- `app/(admin)/workspaces/page.tsx`, `app/invitations/accept/page.tsx`, `components/AcceptInvitationClient.tsx`: UI จัดการสมาชิก/สร้างและคัดลอกลิงก์คำเชิญ/ถอนสมาชิก และหน้ารับคำเชิญ
+- `app/api/workspaces/members-invitations.test.cjs` และ `app/api/auth/login/route.test.cjs`: ทดสอบครบทุกเกณฑ์ผ่านของจุดตรวจ B และขยายตัวตรวจ auth guard ให้ครอบคลุมเส้นทางใหม่ทั้งหมด
+
+### การทดสอบและผลลัพธ์จริง
+- `node --test app/api/workspaces/members-invitations.test.cjs`: ผ่าน 2/2 (สร้าง/คัดลอกได้ Owner ในธุรกรรมเดียว, สำเนาไม่พาสมาชิก/คำเชิญ, A/B แยกข้อมูลกัน, อีเมลไม่ตรง/หมดอายุ/ถูกถอน/ใช้ซ้ำถูกปฏิเสธ, รับพร้อมกันสำเร็จครั้งเดียว, Editor/Viewer จัดการสมาชิกไม่ได้, ถอนสมาชิกแล้วหมดสิทธิ์ทันที, รักษา Owner คนสุดท้าย)
+- `npm run check`: ผ่านทั้งหมด **110/110** เทสต์ (0 fail)
+
+### งานที่ยังค้างหลังจุดตรวจ B
+- จุดตรวจ C: หน้าและ API ผูกบัญชีครู (`TeacherAccount`)
+- ทดสอบบัญชี Google จริงใน staging และการมอบ Owner ชุด `legacy` ตามการตัดสินใจของเจ้าของโปรเจกต์
+
+
 
