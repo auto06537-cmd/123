@@ -78,3 +78,10 @@
   - `npm run check` (`tsc --noEmit` + unit/route tests รวมถึง `app/api/import/permissions.test.cjs`) ผ่าน **149/149**
   - `npm run build` ผ่านสมบูรณ์
   - ทดสอบบน Google Chrome จริง (`next start` + ฐาน SQLite QA แยก): **Owner** นำเข้า Excel และจัดตารางของชุดงานตนได้, **Legacy Admin** ใช้งานชุดงานเดิมได้ (`200`), และ **Viewer / ครู / คนนอกชุดงาน** ถูกปฏิเสธ **`403`**
+
+## ผลตรวจรวมโดย Codex
+
+- รวม `4eefc56` กับสคริปต์ preflight และคู่มือจาก `61cd439` ในสำเนาตรวจรับ เพิ่มรูปแบบ `.env*` และฐาน SQLite รวมไฟล์ประกอบทั้งที่รากและโฟลเดอร์ย่อยออกจาก Docker build context
+- `npm run check` ผ่าน 149/149 และ production build ผ่าน HTTP ทดสอบด้วยบัญชี Owner เดียว นำเข้าและยืนยันห้อง จัดตาราง บันทึกร่าง และเผยแพร่สำเร็จ ส่วน Viewer ถูกปฏิเสธในขั้นนำเข้าและจัดตาราง
+- `docker compose -f docker-compose.staging.yml config --quiet` ผ่านด้วยค่าจำลอง ยังต้องทดสอบการ build image การรัน container และความคงอยู่ของ volume ในระบบที่ Docker Engine พร้อม
+- ทดสอบคำสั่ง preflight จากชุดรวมแล้ว ตรวจหน้า login และการจำกัดสิทธิ์ฉบับเผยแพร่ผ่าน ส่วน Google และฟอร์มสมัครถูกแจ้งว่ายังไม่พร้อมเมื่อไม่มีค่าตั้งต้นบริการจริง
