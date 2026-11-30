@@ -1,7 +1,10 @@
 export async function workspaceFetch(url: string, init?: RequestInit) {
-  const id = document.querySelector<HTMLElement>("[data-timetable-workspace]")?.dataset.timetableWorkspace;
+  const workspace = document.querySelector<HTMLElement>("[data-timetable-workspace]")?.dataset;
   const headers = new Headers(init?.headers);
-  if (id) headers.set("x-timetable-workspace", id);
+  if (workspace?.timetableWorkspace) {
+    headers.set("x-timetable-workspace", workspace.timetableWorkspace);
+    if (workspace.timetableTerm) headers.set("x-timetable-term", workspace.timetableTerm);
+  }
   const response = await fetch(url, { ...init, headers, cache: "no-store" });
   if (response.headers.get("x-timetable-workspace-mismatch") === "1") {
     window.location.reload();

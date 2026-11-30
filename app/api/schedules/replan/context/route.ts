@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const classGroupId = positiveInt(rawGroup);
   if (rawGroup !== null && !classGroupId) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
 
-  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((req.nextUrl.searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
 
   const { prisma } = scope;

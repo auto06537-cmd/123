@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
-import { computeDraftFingerprint, deriveVersionStatus, loadCurrentDraftEntries } from "@/lib/publication";
+import { computeDraftFingerprint, deriveVersionStatus, loadCurrentDraftEntries, findTermPublication } from "@/lib/publication";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { validateTimetable } from "@/app/api/validate/validation";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +16,15 @@ export async function GET(req: NextRequest) {
   if (!authz.ok) return authz.error;
 
   try {
+    const requested = parseOptionalTermId(new URL(req.url).searchParams.get("termId") ?? req.headers?.get("x-timetable-term"));
+    if (requested === "INVALID") return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
+    const term = await resolveWorkspaceTermId(prisma, authz.workspaceId, requested);
+    if (!term.ok) return reply({ error: term.error }, 400);
+    const { termId } = term;
     const [activePub, versions, auditEvents, currentEntries, validation] = await Promise.all([
-      prisma.workspacePublication.findUnique({
-        where: { workspaceId: authz.workspaceId },
-        select: { versionId: true, updatedAt: true },
-      }),
+      findTermPublication(prisma, authz.workspaceId, termId),
       prisma.scheduleVersion.findMany({
-        where: { workspaceId: authz.workspaceId },
+        where: { workspaceId: authz.workspaceId, termId },
         orderBy: { versionNo: "desc" },
         select: {
           id: true,
@@ -41,7 +44,7 @@ export async function GET(req: NextRequest) {
         },
       }),
       prisma.auditEvent.findMany({
-        where: { workspaceId: authz.workspaceId },
+        where: { workspaceId: authz.workspaceId, targetVersion: { is: { termId } } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 50,
         select: {
@@ -55,8 +58,8 @@ export async function GET(req: NextRequest) {
           actorAdmin: { select: { id: true, username: true } },
         },
       }),
-      prisma.$transaction(tx => loadCurrentDraftEntries(tx, authz.workspaceId)),
-      validateTimetable(authz.prisma),
+      loadCurrentDraftEntries(prisma, authz.workspaceId, termId),
+      validateTimetable(authz.prisma, undefined, termId),
     ]);
 
     const activePublishedVersionId = activePub?.versionId ?? null;
@@ -64,6 +67,7 @@ export async function GET(req: NextRequest) {
 
     return reply({
       workspaceId: authz.workspaceId,
+      termId,
       activePublishedVersionId,
       currentDraftFingerprint,
       currentEntryCount: currentEntries.length,

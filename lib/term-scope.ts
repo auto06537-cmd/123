@@ -55,6 +55,6 @@ export async function resolveWorkspaceTermId(
     });
     return { ok: true, termId: active?.id ?? null };
   } catch {
-    return { ok: true, termId: null };
+    return { ok: false, error: "ไม่สามารถตรวจสอบภาคเรียนได้ในขณะนี้" };
   }
 }

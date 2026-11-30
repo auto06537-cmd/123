@@ -25,6 +25,7 @@ test("20261202_academic_terms_and_offerings succeeds on empty DB and preserves l
   try {
     // 1) Empty DB migration
     const emptyDbPath = join(folder, "empty.db");
+    new DatabaseSync(emptyDbPath).close();
     runMigrate(emptyDbPath);
     const emptyDb = new DatabaseSync(emptyDbPath);
     try {
@@ -74,6 +75,7 @@ test("20261202_academic_terms_and_offerings succeeds on empty DB and preserves l
       assert.equal(db.prepare("SELECT versionId FROM TermPublication WHERE workspaceId = 1 AND termId = 1").get().versionId, 101);
       assert.equal(db.prepare("SELECT versionId FROM TermPublication WHERE workspaceId = 1 AND termId = 2").get().versionId, 102);
       assert.equal(db.prepare("SELECT termId FROM ScheduleVersion WHERE id = 100").get().termId, null);
+      assert.throws(() => db.prepare("UPDATE ScheduleVersion SET termId = 99999 WHERE id = 100").run(), /FOREIGN KEY/);
 
       // Verify Term 1 and Term 2 can hold schedules & locked slots on the EXACT same (day, period, room, group) without colliding
       db.exec(`

@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const id = positiveInt(raw);
   if (raw !== null && !id) return NextResponse.json({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, { status: 400 });
 
-  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((req.nextUrl.searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
   if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
@@ -38,7 +38,7 @@ export async function DELETE(req: NextRequest) {
   const id = positiveInt(req.nextUrl.searchParams.get("classGroupId"));
   if (!id) return NextResponse.json({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, { status: 400 });
 
-  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((req.nextUrl.searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
   if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });

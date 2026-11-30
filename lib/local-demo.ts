@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 
 export const LOCAL_DEMO_OWNER_EMAIL = "demo-owner@localhost.test";
 export const LOCAL_DEMO_WORKSPACE_NAME = "ชุดงานทดลอง 1/2569 (Demo)";
+const LOCAL_DEMO_SUBJECT = "local-demo-owner-only";
 
 function parseLoopbackHttpOrigin(rawOrigin?: string): URL | null {
   if (!rawOrigin || !rawOrigin.trim()) return null;
@@ -28,8 +29,8 @@ export function isLocalDemoModeEnabled(
   if (env.ENABLE_LOCAL_DEMO_MODE?.trim().toLowerCase() !== "true") return false;
   if (!parseLoopbackHttpOrigin(env.APP_ORIGIN)) return false;
   const dbUrl = env.DATABASE_URL?.trim();
-  if (dbUrl && !dbUrl.startsWith("file:")) return false;
-  return true;
+  const demoDbUrl = env.LOCAL_DEMO_DATABASE_URL?.trim();
+  return Boolean(dbUrl && dbUrl.startsWith("file:") && dbUrl === demoDbUrl);
 }
 
 export async function ensureLocalDemoWorkspace(prisma: PrismaClient): Promise<{
@@ -37,19 +38,20 @@ export async function ensureLocalDemoWorkspace(prisma: PrismaClient): Promise<{
   workspaceId: number;
 }> {
   let user = await prisma.userAccount.findUnique({
-    where: { email: LOCAL_DEMO_OWNER_EMAIL },
-    select: { id: true },
+    where: { googleSubject: LOCAL_DEMO_SUBJECT },
+    select: { id: true, email: true },
   });
+  if (user && user.email !== LOCAL_DEMO_OWNER_EMAIL) throw new Error("Demo account identity mismatch");
 
   if (!user) {
     user = await prisma.userAccount.create({
       data: {
-        googleSubject: "local-demo-owner-only",
+        googleSubject: LOCAL_DEMO_SUBJECT,
         email: LOCAL_DEMO_OWNER_EMAIL,
         displayName: "ผู้ดูแลโหมดทดลอง (Owner)",
         emailVerifiedAt: new Date(),
       },
-      select: { id: true },
+      select: { id: true, email: true },
     });
   }
 
@@ -57,7 +59,7 @@ export async function ensureLocalDemoWorkspace(prisma: PrismaClient): Promise<{
     where: {
       userId: user.id,
       role: "OWNER",
-      workspace: { name: LOCAL_DEMO_WORKSPACE_NAME, archivedAt: null },
+      workspace: { name: LOCAL_DEMO_WORKSPACE_NAME, archivedAt: null, createdBy: user.id },
     },
     select: { workspaceId: true },
   });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
-import { deriveVersionStatus } from "@/lib/publication";
+import { deriveVersionStatus, findTermPublication } from "@/lib/publication";
 import { positiveInt } from "@/app/api/schedules/data";
 
 export const dynamic = "force-dynamic";
@@ -18,12 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   if (!versionId) return reply({ error: "รหัสฉบับตารางไม่ถูกต้อง" }, 400);
 
   try {
-    const [activePub, version] = await Promise.all([
-      prisma.workspacePublication.findUnique({
-        where: { workspaceId: authz.workspaceId },
-        select: { versionId: true },
-      }),
-      prisma.scheduleVersion.findUnique({
+    const version = await prisma.scheduleVersion.findUnique({
         where: { workspaceId_id: { workspaceId: authz.workspaceId, id: versionId } },
         include: {
           entries: {
@@ -31,10 +26,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
             orderBy: [{ dayOfWeek: "asc" }, { periodNo: "asc" }, { id: "asc" }],
           },
         },
-      }),
-    ]);
+    });
 
     if (!version) return reply({ error: "ไม่พบฉบับตารางนี้ในชุดงาน" }, 404);
+    const activePub = await findTermPublication(prisma, authz.workspaceId, version.termId);
 
     return reply({
       version: {

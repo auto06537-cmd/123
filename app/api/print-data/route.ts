@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "ต้องระบุ classGroupId" }, { status: 400 });
   }
 
-  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
   if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });

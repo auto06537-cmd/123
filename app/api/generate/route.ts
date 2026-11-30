@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
   }
   const seed = supplied ?? newGenerationSeed();
 
-  const parsedTerm = parseOptionalTermId(isObject(body) ? body.termId : undefined);
+  const parsedTerm = parseOptionalTermId((isObject(body) ? body.termId : undefined) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") {
     return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   }

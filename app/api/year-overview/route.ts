@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const year = Number(searchParams.get("year") ?? 1);
-  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
   if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });

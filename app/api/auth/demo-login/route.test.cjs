@@ -35,10 +35,22 @@ test("isLocalDemoModeEnabled is off by default and strictly rejects Staging/Prod
   );
   assert.equal(
     isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://localhost:3104", DATABASE_URL: "file:./qa.db" }),
+    false,
+  );
+  assert.equal(
+    isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://localhost:3104", LOCAL_DEMO_DATABASE_URL: "file:./qa.db" }),
+    false,
+  );
+  assert.equal(
+    isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://localhost:3104", DATABASE_URL: "file:./different.db", LOCAL_DEMO_DATABASE_URL: "file:./qa.db" }),
+    false,
+  );
+  assert.equal(
+    isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://localhost:3104", DATABASE_URL: "file:./qa.db", LOCAL_DEMO_DATABASE_URL: "file:./qa.db" }),
     true,
   );
   assert.equal(
-    isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://127.0.0.1:3104", DATABASE_URL: "file:./qa.db" }),
+    isLocalDemoModeEnabled({ ENABLE_LOCAL_DEMO_MODE: "true", APP_ORIGIN: "http://127.0.0.1:3104", DATABASE_URL: "file:./qa.db", LOCAL_DEMO_DATABASE_URL: "file:./qa.db" }),
     true,
   );
 });

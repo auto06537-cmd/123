@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const classGroupId = searchParams.get("classGroupId");
-  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  const parsedTerm = parseOptionalTermId((searchParams.get("termId")) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") {
     return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   }
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
   }
 
-  const parsedTerm = parseOptionalTermId(rawTermId);
+  const parsedTerm = parseOptionalTermId((rawTermId) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") {
     return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   }

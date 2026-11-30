@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { createDraftVersion, PublicationError } from "@/lib/publication";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject, positiveInt } from "@/app/api/schedules/data";
+import { parseOptionalTermId } from "@/lib/term-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,8 @@ export async function POST(req: NextRequest) {
 
   try {
     let changeSummary: string | null = null;
-    let termId: number | null | undefined = undefined;
+    let termId = parseOptionalTermId(req.headers?.get("x-timetable-term"));
+    if (termId === "INVALID") return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
     if (req.headers.get("content-type")) {
       const body = await readJsonBody(req, 4096);
       if (!isObject(body)) return reply({ error: "คำขอไม่ถูกต้อง" }, 400);

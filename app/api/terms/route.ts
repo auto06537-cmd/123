@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     },
   });
 
-  const activeTerm = terms.find(t => t.isActive) ?? terms[0] ?? null;
+  const activeTerm = terms.find(t => t.isActive) ?? null;
   return reply({ terms, activeTerm });
 }
 
@@ -45,6 +45,13 @@ export async function POST(req: NextRequest) {
 
     const action = typeof body.action === "string" ? body.action : "create";
     if (action === "activate") {
+      if (body.termId === null) {
+        await rootPrisma.academicTerm.updateMany({
+          where: { workspaceId: authz.workspaceId, isActive: true },
+          data: { isActive: false },
+        });
+        return reply({ ok: true, activeTermId: null });
+      }
       const termId = positiveInt(body.termId);
       if (!termId) return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
       const target = await rootPrisma.academicTerm.findFirst({

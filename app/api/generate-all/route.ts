@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "ชั้นปีหรือโหมดจับคู่ไม่ถูกต้อง" }, { status: 400 });
   }
 
-  const parsedTerm = parseOptionalTermId(body.termId);
+  const parsedTerm = parseOptionalTermId((body.termId) ?? req.headers?.get("x-timetable-term"));
   if (parsedTerm === "INVALID") {
     return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
   }

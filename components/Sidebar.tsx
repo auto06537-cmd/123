@@ -18,7 +18,7 @@ const ROLE_META: Record<Exclude<SidebarRole, null>, { label: string; badgeClass:
   TEACHER: { label: "ครูผู้สอน", badgeClass: "bg-amber-100 text-amber-900 border-amber-200" },
 };
 
-export default function Sidebar({ workspaceName, role }: { workspaceName: string; role: SidebarRole }) {
+export default function Sidebar({ workspaceName, role, activeTermId }: { workspaceName: string; role: SidebarRole; activeTermId: number | null }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -41,7 +41,7 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
     return () => { active = false; };
   }, [isManager, pathname]);
 
-  async function switchActiveTerm(termId: number) {
+  async function switchActiveTerm(termId: number | null) {
     if (switchingTerm) return;
     setSwitchingTerm(true);
     try {
@@ -192,13 +192,13 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
               <select
                 aria-label="ภาคเรียนที่กำลังจัดตาราง"
                 disabled={switchingTerm}
-                value={terms.find(t => t.isActive)?.id ?? ""}
+                value={activeTermId ?? ""}
                 onChange={e => {
-                  const id = Number(e.target.value);
-                  if (id > 0) void switchActiveTerm(id);
+                  void switchActiveTerm(e.target.value ? Number(e.target.value) : null);
                 }}
                 className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-indigo-400 focus:outline-none"
               >
+                <option value="">ตารางเดิม</option>
                 {terms.map(t => (
                   <option key={t.id} value={t.id}>
                     {t.label}

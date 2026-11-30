@@ -211,6 +211,7 @@ async function setupHarness(t) {
     "@/lib/authorization": authzExports,
     "@/lib/prisma": { prisma: root },
     "@/lib/publication": publication,
+    "@/lib/term-scope": transpile("lib/term-scope.ts", {}),
     "@/lib/excel-schedule-export": excelExport,
     "@/lib/request-json": reqJson,
     "@/app/api/schedules/data": schedData,

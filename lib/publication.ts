@@ -601,6 +601,26 @@ async function insertVersionEntriesInTx(
   }
 }
 
+export async function findTermPublication(tx: TxClient, workspaceId: number, termId: number | null) {
+  if (termId !== null) {
+    return tx.termPublication.findUnique({
+      where: { workspaceId_termId: { workspaceId, termId } },
+      select: { versionId: true },
+    });
+  }
+  const current = await tx.workspacePublication.findUnique({
+    where: { workspaceId },
+    select: { versionId: true, version: { select: { termId: true } } },
+  });
+  if (!current || current.version.termId === null) return current;
+  const legacy = await tx.scheduleVersion.findFirst({
+    where: { workspaceId, termId: null, publishedAt: { not: null } },
+    orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
+    select: { id: true },
+  });
+  return legacy ? { versionId: legacy.id } : null;
+}
+
 export async function createDraftVersionInTx(
   tx: TxClient,
   workspaceId: number,
@@ -609,10 +629,6 @@ export async function createDraftVersionInTx(
 ) {
   const changeSummary = options.changeSummary?.trim() ? options.changeSummary.trim().slice(0, 200) : null;
 
-  const activePub = await tx.workspacePublication.findUnique({
-    where: { workspaceId },
-    select: { versionId: true },
-  });
   let resolvedTermId: number | null = null;
   if (options.termId !== undefined) {
     if (options.termId !== null) {
@@ -626,17 +642,14 @@ export async function createDraftVersionInTx(
       resolvedTermId = explicitTerm.id;
     }
   } else {
-    try {
-      const activeTerm = await tx.academicTerm.findFirst({
-        where: { workspaceId, isActive: true },
-        select: { id: true },
-      });
-      resolvedTermId = activeTerm?.id ?? null;
-    } catch {
-      resolvedTermId = null;
-    }
+    const activeTerm = await tx.academicTerm.findFirst({
+      where: { workspaceId, isActive: true },
+      select: { id: true },
+    });
+    resolvedTermId = activeTerm?.id ?? null;
   }
 
+  const activePub = await findTermPublication(tx, workspaceId, resolvedTermId);
   const entries = await loadCurrentDraftEntries(tx, workspaceId, resolvedTermId);
   const contentHash = computeDraftFingerprint(entries);
   const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries, resolvedTermId);
@@ -735,20 +748,6 @@ export async function publishDraftVersion(
 ) {
   try {
     return await root.$transaction(async tx => {
-      const currentPub = await tx.workspacePublication.findUnique({
-        where: { workspaceId },
-        select: { versionId: true },
-      });
-      const currentPublishedId = currentPub?.versionId ?? null;
-      if (currentPublishedId !== params.expectedPublishedVersionId) {
-        throw new PublicationError(
-          409,
-          "STALE_PUBLICATION",
-          "ฉบับที่เผยแพร่อยู่เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่ก่อนเผยแพร่",
-          { currentPublishedVersionId: currentPublishedId },
-        );
-      }
-
       const draft = await tx.scheduleVersion.findUnique({
         where: { workspaceId_id: { workspaceId, id: params.versionId } },
         include: {
@@ -760,6 +759,16 @@ export async function publishDraftVersion(
       });
       if (!draft) {
         throw new PublicationError(404, "VERSION_NOT_FOUND", "ไม่พบฉบับร่างที่ต้องการเผยแพร่ในชุดงานนี้");
+      }
+      const currentPub = await findTermPublication(tx, workspaceId, draft.termId);
+      const currentPublishedId = currentPub?.versionId ?? null;
+      if (currentPublishedId !== params.expectedPublishedVersionId) {
+        throw new PublicationError(
+          409,
+          "STALE_PUBLICATION",
+          "ฉบับที่เผยแพร่อยู่เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่ก่อนเผยแพร่",
+          { currentPublishedVersionId: currentPublishedId },
+        );
       }
       if (draft.publishedAt) {
         throw new PublicationError(409, "ALREADY_PUBLISHED", "ฉบับนี้ถูกเผยแพร่ไปแล้ว");
@@ -817,19 +826,11 @@ export async function publishDraftVersion(
         throw new PublicationError(409, "CONCURRENT_PUBLISH", "มีคำขอเผยแพร่อื่นดำเนินการไปแล้ว กรุณาโหลดข้อมูลใหม่");
       }
 
-      if (params.expectedPublishedVersionId === null) {
-        await tx.workspacePublication.create({
-          data: { workspaceId, versionId: draft.id, updatedAt: now },
-        });
-      } else {
-        const moved = await tx.workspacePublication.updateMany({
-          where: { workspaceId, versionId: params.expectedPublishedVersionId },
-          data: { versionId: draft.id, updatedAt: now },
-        });
-        if (moved.count !== 1) {
-          throw new PublicationError(409, "CONCURRENT_PUBLISH", "มีคำขอเผยแพร่อื่นเปลี่ยนฉบับใช้งานไปแล้ว กรุณาโหลดข้อมูลใหม่");
-        }
-      }
+      await tx.workspacePublication.upsert({
+        where: { workspaceId },
+        create: { workspaceId, versionId: draft.id, updatedAt: now },
+        update: { versionId: draft.id, updatedAt: now },
+      });
 
       if (draft.termId !== null) {
         await tx.termPublication.upsert({
@@ -896,10 +897,7 @@ export async function rollbackToVersionAsDraft(
       throw new PublicationError(400, "SOURCE_NOT_PUBLISHED", "สามารถสร้างร่างย้อนกลับได้เฉพาะฉบับที่เคยเผยแพร่แล้ว");
     }
 
-    const activePub = await tx.workspacePublication.findUnique({
-      where: { workspaceId },
-      select: { versionId: true },
-    });
+    const activePub = await findTermPublication(tx, workspaceId, source.termId);
     const versionNo = await nextVersionNo(tx, workspaceId);
 
     const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, source.entries, source.termId);
