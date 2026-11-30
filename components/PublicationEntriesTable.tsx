@@ -15,37 +15,58 @@ export type PublicationEntry = {
 };
 
 export default function PublicationEntriesTable({ entries, empty }: { entries: PublicationEntry[]; empty: string }) {
-  if (!entries.length) return <p className="py-4 text-sm text-gray-600">{empty}</p>;
+  if (!entries.length) {
+    return (
+      <p className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">
+        {empty}
+      </p>
+    );
+  }
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200 print:overflow-visible print:rounded-none print:border-0">
-      <table className="published-print-table w-full min-w-[42rem] text-left text-sm">
-        <thead className="bg-gray-50 text-gray-700">
-          <tr>
-            <th scope="col" className="w-[17%] px-3 py-2">วันและเวลา</th>
-            <th scope="col" className="w-[29%] px-3 py-2">รายวิชา</th>
-            <th scope="col" className="w-[22%] px-3 py-2">กลุ่มเรียน</th>
-            <th scope="col" className="w-[14%] px-3 py-2">ห้อง</th>
-            <th scope="col" className="w-[18%] px-3 py-2">ครูผู้สอน</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100 bg-white">
-          {entries.map(entry => (
-            <tr key={entry.id}>
-              <td className="whitespace-nowrap px-3 py-2 print:whitespace-normal">
-                <p className="font-medium text-gray-900">{thaiWeekday(entry.dayOfWeek)} · คาบ {entry.periodNo}</p>
-                <p className="text-gray-500">{entry.startTime}–{entry.endTime}</p>
-              </td>
-              <td className="break-words px-3 py-2">
-                <p className="font-medium text-gray-900">{entry.subjectName}</p>
-                <span className="block text-xs text-gray-500">{entry.subjectCode}</span>
-              </td>
-              <td className="break-words px-3 py-2">{formatEntryGroupsLabel(entry)}</td>
-              <td className="break-words px-3 py-2">{entry.roomName}</td>
-              <td className="break-words px-3 py-2">{entry.teacherName ?? "—"}</td>
+    <div className="space-y-1.5">
+      <p className="print:hidden text-xs text-slate-500 md:hidden">
+        เลื่อนตารางไปทางขวาเพื่อดูกลุ่มเรียน ห้อง และครูผู้สอน →
+      </p>
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs print:overflow-visible print:rounded-none print:border-0 print:shadow-none">
+        <table className="published-print-table w-full min-w-[42rem] text-left text-sm">
+          <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+            <tr>
+              <th scope="col" className="w-[18%] px-3.5 py-3">วันและเวลา</th>
+              <th scope="col" className="w-[28%] px-3.5 py-3">รายวิชา</th>
+              <th scope="col" className="w-[23%] px-3.5 py-3">กลุ่มเรียน</th>
+              <th scope="col" className="w-[14%] px-3.5 py-3">ห้อง</th>
+              <th scope="col" className="w-[17%] px-3.5 py-3">ครูผู้สอน</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-slate-100 bg-white">
+            {entries.map(entry => {
+              const isShared = entry.groups.length > 1;
+              return (
+                <tr key={entry.id} className="hover:bg-slate-50/70">
+                  <td className="whitespace-nowrap px-3.5 py-3 print:whitespace-normal">
+                    <p className="font-semibold text-slate-900">{thaiWeekday(entry.dayOfWeek)} · คาบ {entry.periodNo}</p>
+                    <p className="text-xs text-slate-500">{entry.startTime}–{entry.endTime}</p>
+                  </td>
+                  <td className="break-words px-3.5 py-3">
+                    <p className="font-semibold text-slate-900">{entry.subjectName}</p>
+                    <span className="block text-xs text-slate-500">{entry.subjectCode}</span>
+                  </td>
+                  <td className="break-words px-3.5 py-3">
+                    <p className="text-slate-800">{formatEntryGroupsLabel(entry)}</p>
+                    {isShared && (
+                      <span className="print:hidden mt-1 inline-block rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                        คาบร่วม {entry.groups.length} กลุ่ม
+                      </span>
+                    )}
+                  </td>
+                  <td className="break-words px-3.5 py-3 font-medium text-slate-800">{entry.roomName}</td>
+                  <td className="break-words px-3.5 py-3 text-slate-700">{entry.teacherName ?? "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

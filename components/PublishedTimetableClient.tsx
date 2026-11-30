@@ -186,47 +186,69 @@ export default function PublishedTimetableClient({
 
   return (
     <section className="published-print-sheet space-y-4">
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold text-gray-900">
-          {teacherOnly ? "ตารางสอนของฉัน" : "ตารางฉบับเผยแพร่"}
-        </h1>
+      <div className="print:hidden flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {teacherOnly ? "ตารางสอนของฉัน" : "ตารางฉบับเผยแพร่"}
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-600">
+            {teacherOnly
+              ? "แสดงเฉพาะคาบสอนของคุณจากฉบับที่เผยแพร่ล่าสุด พร้อมดาวน์โหลด Excel หรือพิมพ์ PDF"
+              : "ตรวจสอบตารางฉบับที่เผยแพร่ล่าสุด กรองตามกลุ่มเรียน และส่งออกเป็น Excel หรือ PDF"}
+          </p>
+        </div>
       </div>
 
       {error ? (
-        <div className="print:hidden space-y-2">
-          <p role="alert" className="text-sm text-red-700">{error}</p>
-          <button type="button" className="text-sm font-medium text-indigo-700 underline" onClick={reloadTimetable}>
-            ลองอีกครั้ง
+        <div className="print:hidden space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-4">
+          <p role="alert" className="text-sm font-medium text-rose-800">{error}</p>
+          <button
+            type="button"
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+            onClick={reloadTimetable}
+          >
+            ลองโหลดใหม่อีกครั้ง
           </button>
         </div>
       ) : !state ? (
-        <p role="status" className="print:hidden text-sm text-gray-600">กำลังโหลดตาราง…</p>
-      ) : !state.published || !state.version ? (
-        <p role="status" className="print:hidden rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700">
-          ชุดงานนี้ยังไม่มีตารางเผยแพร่
+        <p role="status" className="print:hidden rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          กำลังโหลดตารางฉบับเผยแพร่…
         </p>
+      ) : !state.published || !state.version ? (
+        <div role="status" className="print:hidden rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700">
+          <p className="font-semibold text-slate-900">ชุดงานนี้ยังไม่มีตารางเผยแพร่</p>
+          <p className="mt-1 text-xs text-slate-500">
+            กรุณารอผู้ดูแลชุดงานเผยแพร่ตารางเรียน แล้วกดรีเฟรชหน้านี้เพื่อตรวจสอบอีกครั้ง
+          </p>
+        </div>
       ) : (
         <>
           {/* แถบควบคุมบนหน้าจอ (ซ่อนตอนพิมพ์) */}
-          <div className="print:hidden flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-gray-900">
-                ฉบับที่ {state.version.versionNo} · เผยแพร่ {new Date(state.version.publishedAt).toLocaleString("th-TH")}
-              </p>
-              <p className="text-xs text-gray-600">
-                {workspaceName ? `ชุดงาน: ${workspaceName} · ` : ""}{scopeLabel} · {visibleEntries.length} คาบ
+          <div className="print:hidden flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                  ฉบับใช้งานที่ {state.version.versionNo}
+                </span>
+                {workspaceName && (
+                  <span className="text-sm font-semibold text-slate-900">{workspaceName}</span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600">
+                เผยแพร่เมื่อ {new Date(state.version.publishedAt).toLocaleString("th-TH")} · {scopeLabel} ·{" "}
+                <span className="font-semibold text-slate-800">{visibleEntries.length} คาบ</span>
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {!teacherOnly && snapshotGroups.length > 0 && (
-                <label className="flex items-center gap-2 text-xs text-gray-600">
-                  <span>กรองกลุ่มเรียน</span>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <span>กลุ่มเรียน</span>
                   <select
                     aria-label="กรองกลุ่มเรียน"
                     value={selectedGroupKey}
                     onChange={e => setSelectedGroupKey(e.target.value)}
-                    className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                   >
                     <option value="">ทุกกลุ่มเรียน</option>
                     {snapshotGroups.map(group => (
@@ -240,18 +262,18 @@ export default function PublishedTimetableClient({
                 type="button"
                 disabled={checkingPrint}
                 onClick={() => void handlePrintClick()}
-                className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900 disabled:opacity-50"
+                className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-slate-900 disabled:opacity-50"
               >
-                {checkingPrint ? "กำลังตรวจฉบับล่าสุด…" : "พิมพ์ / บันทึก PDF"}
+                {checkingPrint ? "กำลังตรวจฉบับล่าสุด…" : "🖨️ พิมพ์ / บันทึก PDF"}
               </button>
 
               <button
                 type="button"
                 disabled={downloading}
                 onClick={() => void downloadExcel()}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
               >
-                {downloading ? "กำลังเตรียมไฟล์…" : "ดาวน์โหลด Excel"}
+                {downloading ? "กำลังเตรียมไฟล์…" : "📥 ดาวน์โหลด Excel"}
               </button>
             </div>
           </div>

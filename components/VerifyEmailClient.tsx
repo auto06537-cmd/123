@@ -53,12 +53,17 @@ export default function VerifyEmailClient({ token }: { token: string }) {
   }
 
   return (
-    <section className="mx-auto mt-12 w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8 space-y-4">
-      <h1 className="text-xl font-semibold text-gray-900">ยืนยันอีเมลและตั้งรหัสผ่าน</h1>
+    <section className="mx-auto mt-10 w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+      <div className="text-center">
+        <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-xl text-white">
+          🗓️
+        </div>
+        <h1 className="text-xl font-bold text-slate-900">ยืนยันอีเมลและตั้งรหัสผ่าน</h1>
+      </div>
       {!token ? (
-        <p role="alert" className="text-sm text-red-700">
+        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-800">
           ลิงก์ยืนยันอีเมลไม่ครบถ้วน กรุณาขอรับลิงก์ใหม่จากหน้าสมัครบัญชี
-        </p>
+        </div>
       ) : (
         <form method="post" onSubmit={submit} className="space-y-4" aria-busy={busy}>
           <p className="text-sm text-gray-600">

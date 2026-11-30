@@ -1,6 +1,8 @@
 "use client";
 import { workspaceFetch } from "@/lib/workspace-fetch";
+import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
+import AdminWorkflowSteps from "@/components/AdminWorkflowSteps";
 import ScheduleMoveReview, { scheduleDays as DAYS, type MoveSlot } from "@/components/ScheduleMoveReview";
 
 interface ClassGroup { id: number; name: string; year: number; }
@@ -189,21 +191,34 @@ export default function EditSchedulePage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-start justify-between flex-wrap gap-3">
+      <AdminWorkflowSteps current="edit-schedule" />
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-800">แก้ตารางด้วยมือ</h1>
-          <p className="text-gray-500 text-sm mt-1">ลากคาบหรือเลือกย้าย/เปลี่ยนห้องเพื่อตรวจผลก่อนบันทึก</p>
+          <h1 className="text-2xl font-bold text-slate-900">ตรวจและย้ายคาบ</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            ลากคาบไปวางในช่องใหม่ หรือกดปุ่ม <span className="font-semibold text-slate-800">ย้ายคาบ</span> เพื่อตรวจการชนและผลกระทบก่อนยืนยัน
+          </p>
         </div>
-        {hasLegacyTools && <div className="flex flex-wrap gap-2">
-          <button onClick={() => validate(false)} disabled={!selectedGroup || validating}
-            className="px-4 py-2 bg-amber-500 text-white text-sm rounded-lg hover:bg-amber-600 disabled:opacity-40">
-            ตรวจกลุ่มที่เลือก
-          </button>
-          <button onClick={() => validate(true)} disabled={validating}
-            className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40">
-            ตรวจก่อนเผยแพร่ทั้งชุดงาน
-          </button>
-        </div>}
+        <div className="flex flex-wrap items-center gap-2">
+          {hasLegacyTools && (
+            <>
+              <button onClick={() => validate(false)} disabled={!selectedGroup || validating}
+                className="rounded-lg bg-amber-500 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-600 disabled:opacity-40">
+                ตรวจกลุ่มที่เลือก
+              </button>
+              <button onClick={() => validate(true)} disabled={validating}
+                className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-40">
+                ตรวจก่อนเผยแพร่ทั้งชุดงาน
+              </button>
+            </>
+          )}
+          <Link
+            href="/publications"
+            className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100"
+          >
+            ขั้นตอนถัดไป: เผยแพร่ตาราง →
+          </Link>
+        </div>
       </div>
 
       {validating && <p role="status" className="mb-5 text-sm text-gray-700">กำลังตรวจตาราง...</p>}
@@ -290,21 +305,24 @@ export default function EditSchedulePage() {
       {selectedGroup !== null && loadedGroup !== selectedGroup && !scheduleError && <p role="status" className="mb-4 text-sm text-gray-600">กำลังโหลดคาบเรียน…</p>}
 
       {/* ตาราง */}
-      <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto">
-        <table className="w-full text-xs min-w-[760px]">
+      <p className="mb-2 text-xs text-slate-500 md:hidden">
+        เลื่อนตารางไปทางซ้าย/ขวาเพื่อดูทุกคาบ แล้วกดปุ่ม “ย้ายคาบ” ในคาบที่ต้องการปรับ
+      </p>
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <table className="w-full min-w-[760px] text-xs">
           <thead>
-            <tr className="bg-gray-50 border-b border-gray-100">
-              <th className="px-3 py-3 text-left text-gray-500 font-medium w-20">วัน</th>
+            <tr className="border-b border-slate-200 bg-slate-50">
+              <th className="w-20 px-3 py-3 text-left font-semibold text-slate-700">วัน</th>
               {teachPeriods.map((period, idx) => (
                 <Fragment key={period.id}>
                   {lunchPeriod && period.periodNo === 5 && idx > 0 && (
-                    <th key="lunch" className="px-2 py-3 text-center text-amber-600 font-medium bg-amber-50 w-14">
-                      พัก<br/><span className="font-normal text-[10px]">{lunchPeriod.startTime}</span>
+                    <th key="lunch" className="w-14 bg-amber-50 px-2 py-3 text-center font-semibold text-amber-800">
+                      พัก<br/><span className="text-[10px] font-normal">{lunchPeriod.startTime}</span>
                     </th>
                   )}
-                  <th key={period.id} className="px-2 py-3 text-center text-gray-500 font-medium">
+                  <th key={period.id} className="px-2 py-3 text-center font-semibold text-slate-700">
                     คาบ {period.periodNo}<br/>
-                    <span className="font-normal text-[10px] text-gray-400">{period.startTime}</span>
+                    <span className="text-[10px] font-normal text-slate-500">{period.startTime}</span>
                   </th>
                 </Fragment>
               ))}
@@ -312,12 +330,13 @@ export default function EditSchedulePage() {
           </thead>
           <tbody>
             {[1,2,3,4,5].map(day => (
-              <tr key={day} className="border-b border-gray-50">
-                <td className="px-3 py-2 text-gray-700 font-medium bg-gray-50">{DAYS[day]}</td>
+              <tr key={day} className="border-b border-slate-100">
+                <td className="bg-slate-50 px-3 py-2 font-semibold text-slate-800">{DAYS[day]}</td>
                 {teachPeriods.map((period, idx) => {
                   const cell = getCell(day, period.id);
                   const dropKey = `${day}-${period.id}`;
                   const isOver = dragOver === dropKey;
+                  const groupCount = cell ? new Set([cell.classGroup.name, ...cell.groups.map(g => g.classGroup.name)]).size : 0;
                   return (
                     <Fragment key={period.id}>
                       {lunchPeriod && period.periodNo === 5 && idx > 0 && (
@@ -333,22 +352,40 @@ export default function EditSchedulePage() {
                             draggable={!cell.isLocked}
                             onDragStart={event => { if (cell.isLocked) { event.preventDefault(); return; } dragging.current = cell; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(cell.id)); }}
                             onDragEnd={() => { dragging.current = null; setDragOver(null); }}
-                            className={`rounded-lg px-1.5 py-1.5 border text-center cursor-grab active:cursor-grabbing select-none ${
+                            className={`select-none rounded-xl border px-2 py-2 text-center shadow-xs ${
                               subjectColorMap[cell.subject.name]
-                            } ${cell.isLocked ? "opacity-60 cursor-not-allowed" : ""}`}>
-                            <div className="font-medium leading-tight text-[11px]">{cell.subject.name}</div>
-                            <div className="text-[10px] opacity-70">{cell.room.name}</div>
+                            } ${cell.isLocked ? "cursor-not-allowed opacity-70" : "cursor-grab active:cursor-grabbing"}`}>
+                            <div className="text-xs font-semibold leading-snug">{cell.subject.name}</div>
+                            <div className="mt-0.5 text-[11px] opacity-80">{cell.room.name}</div>
+                            {cell.teacher?.name && <div className="text-[10px] opacity-75">{cell.teacher.name}</div>}
+                            {groupCount > 1 && (
+                              <span className="mt-1 inline-block rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-indigo-900">
+                                คาบร่วม {groupCount} กลุ่ม
+                              </span>
+                            )}
                             {!cell.isLocked && (
-                              <div className="flex justify-center gap-1.5 mt-1">
-                                <button onClick={() => openReview(cell)}
-                                  className="text-[10px] underline opacity-60 hover:opacity-100">ย้าย/เปลี่ยนห้อง</button>
-                                {hasLegacyTools && <button onClick={() => deleteSlot(cell.id)}
-                                  className="text-[10px] underline opacity-60 hover:opacity-100 text-red-600">ลบ</button>}
+                              <div className="mt-1.5 flex justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openReview(cell)}
+                                  className="rounded-md bg-white/90 px-2 py-1 text-[11px] font-semibold text-indigo-800 shadow-xs ring-1 ring-indigo-200 hover:bg-white"
+                                >
+                                  ย้ายคาบ
+                                </button>
+                                {hasLegacyTools && (
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteSlot(cell.id)}
+                                    className="rounded-md bg-white/90 px-2 py-1 text-[11px] font-medium text-rose-700 ring-1 ring-rose-200 hover:bg-rose-50"
+                                  >
+                                    ลบ
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
                         ) : (
-                          <div className={`h-12 rounded-lg border border-dashed transition-colors ${isOver ? "border-indigo-400 bg-indigo-50" : "border-gray-200 bg-gray-50"}`} />
+                          <div className={`h-16 rounded-xl border border-dashed transition-colors ${isOver ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-slate-50/70"}`} />
                         )}
                       </td>
                     </Fragment>

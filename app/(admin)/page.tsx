@@ -11,75 +11,133 @@ interface Stats {
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState<Stats>({ subjects: 0, rooms: 0, classGroups: 0, periods: 0 });
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
     Promise.all([
-      workspaceFetch("/api/subjects").then((r) => r.json()),
-      workspaceFetch("/api/rooms").then((r) => r.json()),
-      workspaceFetch("/api/classgroups").then((r) => r.json()),
-      workspaceFetch("/api/periods").then((r) => r.json()),
-    ]).then(([subjects, rooms, classGroups, periods]) => {
-      setStats({
-        subjects: subjects.length,
-        rooms: rooms.length,
-        classGroups: classGroups.length,
-        periods: periods.filter((p: { isLunch: boolean }) => !p.isLunch).length,
+      workspaceFetch("/api/subjects", { signal: controller.signal }).then((r) => r.json()),
+      workspaceFetch("/api/rooms", { signal: controller.signal }).then((r) => r.json()),
+      workspaceFetch("/api/classgroups", { signal: controller.signal }).then((r) => r.json()),
+      workspaceFetch("/api/periods", { signal: controller.signal }).then((r) => r.json()),
+    ])
+      .then(([subjects, rooms, classGroups, periods]) => {
+        if (controller.signal.aborted) return;
+        setStats({
+          subjects: Array.isArray(subjects) ? subjects.length : 0,
+          rooms: Array.isArray(rooms) ? rooms.length : 0,
+          classGroups: Array.isArray(classGroups) ? classGroups.length : 0,
+          periods: Array.isArray(periods) ? periods.filter((p: { isLunch: boolean }) => !p.isLunch).length : 0,
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("โหลดข้อมูลภาพรวมไม่ได้ กรุณาลองรีเฟรชหน้าเว็บ");
       });
-    });
+    return () => controller.abort();
   }, []);
 
   const cards = [
-    { label: "รายวิชา", value: stats.subjects, icon: "📚", href: "/subjects", color: "bg-indigo-50 text-indigo-700" },
-    { label: "ห้องเรียน", value: stats.rooms, icon: "🚪", href: "/rooms", color: "bg-emerald-50 text-emerald-700" },
-    { label: "ห้องนักเรียน", value: stats.classGroups, icon: "👥", href: "/classgroups", color: "bg-amber-50 text-amber-700" },
-    { label: "คาบเรียน/วัน", value: stats.periods, icon: "⏰", href: "/periods", color: "bg-rose-50 text-rose-700" },
+    { label: "รายวิชา", value: stats?.subjects ?? "—", icon: "📚", href: "/subjects", color: "bg-indigo-50 text-indigo-700" },
+    { label: "ห้องเรียน", value: stats?.rooms ?? "—", icon: "🚪", href: "/rooms", color: "bg-emerald-50 text-emerald-700" },
+    { label: "ห้องนักเรียน", value: stats?.classGroups ?? "—", icon: "👥", href: "/classgroups", color: "bg-amber-50 text-amber-800" },
+    { label: "คาบเรียน/วัน", value: stats?.periods ?? "—", icon: "⏰", href: "/periods", color: "bg-rose-50 text-rose-700" },
+  ];
+
+  const mainSteps = [
+    {
+      step: "1",
+      title: "นำเข้าข้อมูล Excel",
+      desc: "อัปโหลดรายวิชา ห้องนักเรียน ครู และห้องเรียน พร้อมตรวจแถวผิดพลาดก่อนบันทึก",
+      href: "/import",
+      cta: "ไปที่หน้านำเข้า",
+    },
+    {
+      step: "2",
+      title: "จัดตารางเรียนอัตโนมัติ",
+      desc: "สั่งจัดตารางรายห้องหรือทุกห้องพร้อมกัน และจับคู่วิชาสามัญอัตโนมัติ",
+      href: "/schedules",
+      cta: "ไปที่หน้าจัดตาราง",
+    },
+    {
+      step: "3",
+      title: "ตรวจและย้ายคาบ",
+      desc: "ลากหรือกดปุ่มย้ายคาบ ดูผลกระทบและคาบชนก่อนกดยืนยัน",
+      href: "/edit-schedule",
+      cta: "ไปที่หน้าย้ายคาบ",
+    },
+    {
+      step: "4",
+      title: "เผยแพร่ตาราง",
+      desc: "บันทึกร่าง เปรียบเทียบกับฉบับเดิม และเผยแพร่ให้ครูและผู้ตรวจดูใช้งาน",
+      href: "/publications",
+      cta: "ไปที่หน้าเผยแพร่",
+    },
   ];
 
   return (
-    <div>
-      <div className="mb-8">
-        <h1 className="text-2xl font-semibold text-gray-800">ภาพรวม</h1>
-        <p className="text-gray-500 text-sm mt-1">ระบบจัดตารางเรียนอัตโนมัติสำหรับสถานศึกษา</p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">ภาพรวมชุดงาน</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            ตรวจสอบความพร้อมของข้อมูลพื้นฐานและทำตาม 4 ขั้นตอนหลักเพื่อเผยแพร่ตารางเรียน
+          </p>
+        </div>
+        <Link
+          href="/import"
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700"
+        >
+          เริ่มนำเข้าข้อมูล Excel →
+        </Link>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {cards.map((c) => (
-          <Link href={c.href} key={c.label}>
-            <div className="bg-white rounded-xl border border-gray-100 p-5 hover:shadow-sm transition-shadow cursor-pointer">
-              <div className={`inline-flex items-center justify-center w-10 h-10 rounded-lg ${c.color} text-xl mb-3`}>
-                {c.icon}
-              </div>
-              <div className="text-2xl font-semibold text-gray-800">{c.value}</div>
-              <div className="text-sm text-gray-500 mt-0.5">{c.label}</div>
+          <Link
+            href={c.href}
+            key={c.label}
+            className="group rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition-all hover:border-indigo-300 hover:shadow-sm"
+          >
+            <div className={`mb-3 inline-flex h-10 w-10 items-center justify-center rounded-lg ${c.color} text-xl`}>
+              {c.icon}
             </div>
+            <div className="text-2xl font-bold text-slate-900">{c.value}</div>
+            <div className="mt-0.5 text-sm font-medium text-slate-600 group-hover:text-indigo-700">{c.label}</div>
           </Link>
         ))}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-100 p-6">
-        <h2 className="font-medium text-gray-800 mb-4">เริ่มต้นใช้งาน</h2>
-        <ol className="space-y-3">
-          {[
-            { step: "1", text: "เพิ่มรายวิชาและจำนวนคาบ", href: "/subjects" },
-            { step: "2", text: "เพิ่มห้องเรียน (ฟิสิคอล)", href: "/rooms" },
-            { step: "3", text: "เพิ่มห้องนักเรียน เช่น ปวช.1/1", href: "/classgroups" },
-            { step: "4", text: "ตรวจสอบคาบเวลา", href: "/periods" },
-            { step: "5", text: "จัดตารางเรียนอัตโนมัติ", href: "/schedules" },
-          ].map((item) => (
-            <li key={item.step}>
-              <Link href={item.href} className="flex items-center gap-3 group">
-                <span className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-medium flex items-center justify-center flex-shrink-0">
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+        <h2 className="text-base font-semibold text-slate-900">ขั้นตอนหลักสำหรับผู้ดูแลตาราง</h2>
+        <p className="mt-1 text-sm text-slate-600">กดเลือกขั้นตอนที่ต้องการเพื่อเริ่มดำเนินการต่อได้ทันที</p>
+        <ol className="mt-4 grid gap-3 sm:grid-cols-2">
+          {mainSteps.map((item) => (
+            <li key={item.step} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
                   {item.step}
                 </span>
-                <span className="text-sm text-gray-600 group-hover:text-indigo-600 transition-colors">
-                  {item.text}
-                </span>
-              </Link>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">{item.title}</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{item.desc}</p>
+                </div>
+              </div>
+              <div className="mt-3 pl-10">
+                <Link href={item.href} className="text-xs font-semibold text-indigo-700 hover:underline">
+                  {item.cta} →
+                </Link>
+              </div>
             </li>
           ))}
         </ol>
-      </div>
+      </section>
     </div>
   );
 }

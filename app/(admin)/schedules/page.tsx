@@ -2,8 +2,10 @@
 import { MAX_GENERATION_SEED, parseGenerationSeed } from "@/lib/schedule-seed";
 import { calendarNote, isMonday, noClassroomTimetable, type CalendarPolicy } from "@/lib/school-calendar";
 import { workspaceFetch } from "@/lib/workspace-fetch";
+import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import AdminWorkflowSteps from "@/components/AdminWorkflowSteps";
 import {
   normalizeGenerateAllResponse,
   requestFailureView,
@@ -217,28 +219,33 @@ export default function SchedulesPage() {
 
   return (
     <div>
+      <AdminWorkflowSteps current="schedules" />
       <div className="mb-6 flex items-start justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-800">ตารางเรียน</h1>
-          <p className="text-gray-500 text-sm mt-1">ดูและจัดตารางเรียนอัตโนมัติ</p>
+          <h1 className="text-2xl font-bold text-slate-900">จัดตารางเรียน</h1>
+          <p className="mt-1 text-sm text-slate-600">สั่งจัดตารางอัตโนมัติรายห้องหรือทุกห้องพร้อมกัน แล้วไปตรวจและย้ายคาบ</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {/* จัดทุกห้อง (ปุ่มหลัก) */}
+          <button onClick={generateAll} disabled={generationLock.current !== null || generating || generatingAll || invalidSeed}
+            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-40">
+            {generatingAll ? "กำลังจัดทุกห้อง..." : "🚀 จัดตารางทุกห้อง"}
+          </button>
           {/* จัดห้องเดียว */}
           <button onClick={generate} disabled={generationLock.current !== null || generating || generatingAll || invalidSeed || !selectedGroup}
-            className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:opacity-40">
             {generating ? "กำลังจัด..." : "🪄 จัดห้องนี้"}
           </button>
           {/* พิมพ์ตาราง */}
           <button onClick={() => selectedGroup && router.push(`/print?classGroupId=${selectedGroup}${isMonday(week) ? `&week=${week}` : ""}`)}
             disabled={!selectedGroup}
-            className="px-4 py-2 bg-gray-600 text-white text-sm rounded-lg hover:bg-gray-700 disabled:opacity-40 transition-colors">
-            🖨️ พิมพ์
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40">
+            🖨️ พิมพ์ร่าง
           </button>
-          {/* จัดทุกห้อง */}
-          <button onClick={generateAll} disabled={generationLock.current !== null || generating || generatingAll || invalidSeed}
-            className="px-4 py-2 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 disabled:opacity-40 transition-colors">
-            {generatingAll ? "กำลังจัดทุกห้อง..." : "🚀 จัดตารางทุกห้อง"}
-          </button>
+          <Link href="/edit-schedule"
+            className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100">
+            ถัดไป: ตรวจและย้ายคาบ →
+          </Link>
         </div>
       </div>
 

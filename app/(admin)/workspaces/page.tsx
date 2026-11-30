@@ -253,62 +253,180 @@ export default function WorkspacesPage() {
     if (value?.trim()) void submit(action, workspace.id, value);
   };
 
+  const roleLabels: Record<Workspace["role"], string> = {
+    OWNER: "เจ้าของชุดงาน (Owner)",
+    EDITOR: "ผู้ช่วยจัดตาราง (Editor)",
+    VIEWER: "ผู้ตรวจดูตาราง (Viewer)",
+    LEGACY_ADMIN: "ผู้ดูแลระบบ",
+  };
+
   return (
     <div className="max-w-4xl space-y-6">
-      <h1 className="text-2xl font-semibold">ชุดงานจัดตาราง</h1>
-      <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void submit("create", undefined, name); }}>
-        <label className="flex flex-col gap-1 text-sm">ชื่อชุดงานใหม่
-          <input className="rounded border px-3 py-2" value={name} onChange={event => setName(event.target.value)} maxLength={100} disabled={busy} />
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">ชุดงานจัดตาราง</h1>
+        <p className="mt-1 text-sm text-slate-600">
+          เลือกชุดงานที่ต้องการทำงาน สร้างภาคเรียนใหม่ หรือจัดการสมาชิกและบัญชีครูในชุดงาน
+        </p>
+      </div>
+
+      <form
+        className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+        onSubmit={event => { event.preventDefault(); void submit("create", undefined, name); }}
+      >
+        <label className="flex min-w-[14rem] flex-1 flex-col gap-1.5 text-sm font-medium text-slate-800">
+          สร้างชุดงานใหม่ (เช่น ภาคเรียนที่ 1/2569)
+          <input
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+            value={name}
+            placeholder="กรอกชื่อภาคเรียนหรือแผนก"
+            onChange={event => setName(event.target.value)}
+            maxLength={100}
+            disabled={busy}
+          />
         </label>
-        <button type="submit" disabled={busy || !name.trim()} className="rounded bg-indigo-600 px-4 py-2 text-sm text-white disabled:opacity-40">
-          สร้างชุดงาน
+        <button
+          type="submit"
+          disabled={busy || !name.trim()}
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+        >
+          + สร้างชุดงาน
         </button>
       </form>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {!data && !error && <p role="status">กำลังโหลดชุดงาน…</p>}
+
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {error}
+        </div>
+      )}
+      {!data && !error && (
+        <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          กำลังโหลดรายการชุดงาน…
+        </p>
+      )}
+      {data && data.workspaces.length === 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">
+          ยังไม่มีชุดงานในบัญชีนี้ กรุณาสร้างชุดงานใหม่ด้านบนเพื่อเริ่มต้นจัดตารางเรียน
+        </div>
+      )}
+
       <ul className="space-y-3">
         {data?.workspaces.map(workspace => {
           const canManage = workspace.role === "OWNER" || workspace.role === "LEGACY_ADMIN";
+          const isActive = workspace.id === data.activeId && !workspace.archivedAt;
+          const nextHref = workspace.role === "VIEWER" ? "/published-timetable" : "/import";
+          const nextLabel = workspace.role === "VIEWER" ? "ดูตารางเผยแพร่ →" : "เริ่มทำงานต่อ →";
           return (
-            <li key={workspace.id} className="rounded border bg-white p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="break-words font-medium">{workspace.name}</p>
-                  <p className="text-xs text-gray-600">
-                    บทบาท: {workspace.role} • {workspace.archivedAt ? "เก็บเข้าคลังแล้ว" : workspace.id === data.activeId ? "กำลังใช้งาน" : "พร้อมเปิด"}
+            <li
+              key={workspace.id}
+              className={`space-y-4 rounded-xl border bg-white p-5 shadow-xs ${
+                isActive ? "border-indigo-300 ring-1 ring-indigo-100" : "border-slate-200"
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="break-words text-base font-semibold text-slate-900">{workspace.name}</p>
+                    {isActive && (
+                      <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                        กำลังเปิดใช้งาน
+                      </span>
+                    )}
+                    {workspace.archivedAt && (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                        เก็บเข้าคลังแล้ว
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    สิทธิ์ของคุณ: <span className="font-medium text-slate-800">{roleLabels[workspace.role]}</span>
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-3 text-sm text-indigo-700">
-                  {!workspace.archivedAt && workspace.id !== data.activeId && (
-                    <button disabled={busy} onClick={() => void submit("select", workspace.id)}>เปิดชุดงาน</button>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  {isActive && (
+                    <a
+                      href={nextHref}
+                      className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      {nextLabel}
+                    </a>
                   )}
-                  {canManage && (
-                    <button disabled={busy} onClick={() => {
-                      if (managingId === workspace.id) {
-                        setManagingId(null);
-                      } else {
-                        setManagingId(workspace.id);
-                        setInviteUrl("");
-                        void loadMembers(workspace.id);
-                      }
-                    }}>
-                      {managingId === workspace.id ? "ซ่อนสมาชิก" : "จัดการสมาชิก"}
+                  {!workspace.archivedAt && workspace.id !== data.activeId && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void submit("select", workspace.id)}
+                      className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      เปิดชุดงานนี้
                     </button>
                   )}
                   {canManage && (
-                    <button disabled={busy} onClick={() => nameAction("clone", workspace)}>คัดลอก</button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      onClick={() => {
+                        if (managingId === workspace.id) {
+                          setManagingId(null);
+                        } else {
+                          setManagingId(workspace.id);
+                          setInviteUrl("");
+                          void loadMembers(workspace.id);
+                        }
+                      }}
+                    >
+                      {managingId === workspace.id ? "ซ่อนสมาชิก" : "จัดการสมาชิกและครู"}
+                    </button>
+                  )}
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      onClick={() => nameAction("clone", workspace)}
+                    >
+                      คัดลอก
+                    </button>
                   )}
                   {canManage && !workspace.legacyKey && (workspace.archivedAt ? (
                     <>
-                      <button disabled={busy} onClick={() => void submit("restore", workspace.id)}>กู้คืน</button>
-                      <button disabled={busy} className="text-red-700" onClick={() => nameAction("deleteEmpty", workspace)}>ลบชุดว่าง</button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                        onClick={() => void submit("restore", workspace.id)}
+                      >
+                        กู้คืน
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                        onClick={() => nameAction("deleteEmpty", workspace)}
+                      >
+                        ลบชุดว่าง
+                      </button>
                     </>
                   ) : (
                     <>
-                      <button disabled={busy} onClick={() => nameAction("rename", workspace)}>เปลี่ยนชื่อ</button>
-                      <button disabled={busy} onClick={() => {
-                        if (window.confirm(`เก็บชุดงาน ${workspace.name} เข้าคลังหรือไม่?`)) void submit("archive", workspace.id);
-                      }}>เก็บเข้าคลัง</button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        onClick={() => nameAction("rename", workspace)}
+                      >
+                        เปลี่ยนชื่อ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        onClick={() => {
+                          if (window.confirm(`เก็บชุดงาน ${workspace.name} เข้าคลังหรือไม่?`)) void submit("archive", workspace.id);
+                        }}
+                      >
+                        เก็บเข้าคลัง
+                      </button>
                     </>
                   ))}
                 </div>

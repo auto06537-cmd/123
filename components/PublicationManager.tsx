@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { workspaceFetch } from "@/lib/workspace-fetch";
+import AdminWorkflowSteps from "./AdminWorkflowSteps";
 import PublicationEntriesTable, { type PublicationEntry } from "./PublicationEntriesTable";
 
 type Issue = { type?: "error" | "warning"; message: string; detail?: string };
@@ -167,66 +169,209 @@ export default function PublicationManager({ canPublish }: { canPublish: boolean
   const format = (date: string) => new Date(date).toLocaleString("th-TH");
   const versionName = (id: number) => list?.versions.find(item => item.id === id)?.versionNo ?? id;
 
+  const statusBadge: Record<Version["status"], string> = {
+    PUBLISHED: "bg-emerald-100 text-emerald-800 border-emerald-200",
+    DRAFT: "bg-amber-100 text-amber-900 border-amber-200",
+    ARCHIVED: "bg-slate-100 text-slate-700 border-slate-200",
+  };
+  const liveVersionItem = list?.versions.find(item => item.status === "PUBLISHED") ?? null;
+  const draftVersionItems = list?.versions.filter(item => item.status === "DRAFT") ?? [];
+  const archivedVersionItems = list?.versions.filter(item => item.status === "ARCHIVED") ?? [];
+
+  const renderVersionRow = (item: PublicationList["versions"][number]) => (
+    <li
+      key={item.id}
+      className={`flex flex-wrap items-center justify-between gap-2 p-3.5 transition-colors ${
+        selectedId === item.id ? "bg-indigo-50/60" : "bg-white"
+      }`}
+    >
+      <div className="space-y-1 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-slate-900">ฉบับที่ {item.versionNo}</span>
+          <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${statusBadge[item.status]}`}>
+            {labels[item.status]}
+          </span>
+          <span className="text-xs text-slate-600">{item.entryCount} คาบ</span>
+        </div>
+        <p className="text-xs text-slate-600">
+          {format(item.createdAt)}{item.createdBy ? " · " + item.createdBy.label : ""}{item.changeSummary ? " · " + item.changeSummary : ""}
+        </p>
+      </div>
+      <button
+        type="button"
+        aria-pressed={selectedId === item.id}
+        className={selectedId === item.id ? primary : button}
+        disabled={pending}
+        onClick={() => { if (selectedId !== item.id) { setDetail(null); setDetailError(""); setSelectedId(item.id); } }}
+      >
+        {selectedId === item.id ? `กำลังดูฉบับที่ ${item.versionNo}` : `ดูฉบับที่ ${item.versionNo}`}
+      </button>
+    </li>
+  );
+
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-gray-900">ฉบับตารางและการเผยแพร่</h1>
-        <button type="button" className={button} disabled={pending} onClick={() => { setError(null); refresh(); }}>โหลดข้อมูลใหม่</button>
+      <AdminWorkflowSteps current="publications" />
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">ฉบับตารางและการเผยแพร่</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            บันทึกฉบับร่าง เปรียบเทียบกับฉบับที่กำลังใช้งาน และเผยแพร่ให้ครูและผู้ตรวจดูเข้าถึงได้
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/published-timetable" className={button}>
+            เปิดหน้าตารางฉบับเผยแพร่ →
+          </Link>
+          <button type="button" className={button} disabled={pending} onClick={() => { setError(null); refresh(); }}>
+            โหลดข้อมูลใหม่
+          </button>
+        </div>
       </div>
 
-      {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
+      {notice && (
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm font-medium text-emerald-900">
+          {notice}
+        </p>
+      )}
       {error && (
-        <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
-          <p>{error.message}</p>
-          {error.status === 409 && <p>กดโหลดข้อมูลใหม่แล้วตรวจฉบับอีกครั้งก่อนเผยแพร่</p>}
+        <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+          <p className="font-semibold">{error.message}</p>
+          {error.status === 409 && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <p className="text-xs text-rose-800">ข้อมูลถูกเปลี่ยนจากอีกแท็บหรือผู้ใช้อื่น กรุณากดโหลดข้อมูลใหม่แล้วตรวจฉบับอีกครั้งก่อนเผยแพร่</p>
+              <button
+                type="button"
+                onClick={() => { setError(null); refresh(); }}
+                className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+              >
+                โหลดข้อมูลใหม่ทันที
+              </button>
+            </div>
+          )}
           {error.issues.length > 0 && <IssueList issues={error.issues} />}
         </div>
       )}
       {reconciliation.length > 0 && (
-        <ul className="list-disc rounded-lg bg-amber-50 py-3 pl-8 pr-3 text-sm text-amber-900">
+        <ul className="list-disc rounded-xl border border-amber-200 bg-amber-50 py-3 pl-8 pr-3 text-sm text-amber-950">
           {reconciliation.map(warning => <li key={warning}>{warning}</li>)}
         </ul>
       )}
 
-      {!list ? !error && <p role="status" className="text-sm text-gray-600">กำลังโหลดประวัติฉบับ…</p> : (
+      {!list ? !error && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">กำลังโหลดประวัติฉบับ…</p> : (
         <>
-          <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
-            <h2 className="font-semibold text-gray-900">ตารางที่กำลังแก้</h2>
-            <p className="text-sm text-gray-700">
-              {list.currentEntryCount} คาบ · {list.validation.errors} ข้อผิดพลาด · ขาด {list.validation.missingPeriods} คาบ · {list.validation.warnings} คำเตือน
-            </p>
-            {list.validation.issues.length > 0 && (
-              <details className="text-sm text-gray-700">
-                <summary className="cursor-pointer">ดูผลตรวจตารางปัจจุบัน</summary>
-                <IssueList issues={list.validation.issues} />
-              </details>
-            )}
-            <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void mutate("drafts", { changeSummary: note }, "บันทึกฉบับร่างแล้ว"); }}>
-              <label className="grid gap-1 text-sm text-gray-700">
-                บันทึกการเปลี่ยนแปลง
-                <input className="rounded-lg border border-gray-300 px-3 py-2" value={note} maxLength={200} onChange={event => setNote(event.target.value)} />
-              </label>
-              <button type="submit" className={primary} disabled={pending}>บันทึกฉบับร่าง</button>
-            </form>
+          {/* การ์ดสรุป: ตารางที่กำลังแก้ + ฉบับใช้งานปัจจุบัน */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-semibold text-slate-900">1. ตารางที่กำลังแก้ (ร่างปัจจุบัน)</h2>
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  list.validation.errors === 0 && list.validation.missingPeriods === 0 && list.currentEntryCount > 0
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-amber-100 text-amber-900"
+                }`}>
+                  {list.validation.errors === 0 && list.validation.missingPeriods === 0 && list.currentEntryCount > 0
+                    ? "พร้อมบันทึกร่าง/เผยแพร่"
+                    : "ยังมีรายการต้องตรวจ"}
+                </span>
+              </div>
+              <p className="text-sm text-slate-700">
+                {list.currentEntryCount} คาบ · {list.validation.errors} ข้อผิดพลาด · ขาด {list.validation.missingPeriods} คาบ · {list.validation.warnings} คำเตือน
+              </p>
+              {list.validation.issues.length > 0 && (
+                <details className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-950">
+                  <summary className="cursor-pointer font-medium">ดูผลตรวจตารางปัจจุบัน ({list.validation.issues.length} รายการ)</summary>
+                  <IssueList issues={list.validation.issues} />
+                </details>
+              )}
+              <form className="flex flex-wrap items-end gap-2 pt-1" onSubmit={event => { event.preventDefault(); void mutate("drafts", { changeSummary: note }, "บันทึกฉบับร่างแล้ว"); }}>
+                <label className="grid min-w-[12rem] flex-1 gap-1 text-xs font-medium text-slate-700">
+                  บันทึกหมายเหตุการเปลี่ยนแปลง
+                  <input
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    placeholder="เช่น ปรับย้ายคาบภาษาไทยพื้นฐาน"
+                    value={note}
+                    maxLength={200}
+                    onChange={event => setNote(event.target.value)}
+                  />
+                </label>
+                <button type="submit" className={primary} disabled={pending}>บันทึกฉบับร่าง</button>
+              </form>
+            </div>
+
+            <div className="flex flex-col justify-between space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-xs">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-semibold text-emerald-950">2. ฉบับที่กำลังใช้งานจริง</h2>
+                  <span className="rounded-full bg-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
+                    {liveVersionItem ? `ฉบับที่ ${liveVersionItem.versionNo}` : "ยังไม่เผยแพร่"}
+                  </span>
+                </div>
+                {liveVersionItem ? (
+                  <div className="mt-2 space-y-1 text-sm text-emerald-900">
+                    <p className="font-medium">{liveVersionItem.entryCount} คาบ · เผยแพร่เมื่อ {liveVersionItem.publishedAt ? format(liveVersionItem.publishedAt) : format(liveVersionItem.createdAt)}</p>
+                    {liveVersionItem.changeSummary && <p className="text-xs text-emerald-800">หมายเหตุ: {liveVersionItem.changeSummary}</p>}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-slate-600">
+                    ชุดงานนี้ยังไม่มีฉบับที่เผยแพร่ ครูและผู้ตรวจดูจะยังไม่เห็นตารางจนกว่าเจ้าของชุดงานจะกดเผยแพร่ฉบับร่าง
+                  </p>
+                )}
+              </div>
+              {liveVersionItem && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={button}
+                    onClick={() => { if (selectedId !== liveVersionItem.id) { setDetail(null); setDetailError(""); setSelectedId(liveVersionItem.id); } }}
+                  >
+                    ดูรายละเอียดฉบับใช้งาน
+                  </button>
+                  <Link href="/published-timetable" className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                    ดูมุมมองครู/ผู้ตรวจดู →
+                  </Link>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="space-y-3">
-            <h2 className="font-semibold text-gray-900">ฉบับตารางทั้งหมด</h2>
-            {list.versions.length === 0 ? <p className="text-sm text-gray-600">ยังไม่มีฉบับที่บันทึก</p> : (
-              <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
-                {list.versions.map(item => (
-                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                    <div className="text-sm">
-                      <p>ฉบับที่ {item.versionNo} · {labels[item.status]} · {item.entryCount} คาบ</p>
-                      <p className="text-xs text-gray-600">{format(item.createdAt)}{item.createdBy ? " · " + item.createdBy.label : ""}{item.changeSummary ? " · " + item.changeSummary : ""}</p>
-                    </div>
-                    <button type="button" aria-pressed={selectedId === item.id} className={button} disabled={pending}
-                      onClick={() => { if (selectedId !== item.id) { setDetail(null); setDetailError(""); setSelectedId(item.id); } }}>
-                      ดูฉบับที่ {item.versionNo}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          {/* แยกหมวดหมู่: ฉบับร่าง / ฉบับใช้งาน / ประวัติ */}
+          <div className="space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">รายการฉบับตารางแยกตามสถานะ</h2>
+            {list.versions.length === 0 ? (
+              <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+                ยังไม่มีฉบับที่บันทึก กด “บันทึกฉบับร่าง” ด้านบนเพื่อเริ่มสร้างฉบับแรก
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {draftVersionItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold text-amber-900">ฉบับร่างรอตรวจสอบ/เผยแพร่ ({draftVersionItems.length})</h3>
+                    <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-amber-200 bg-white">
+                      {draftVersionItems.map(renderVersionRow)}
+                    </ul>
+                  </div>
+                )}
+
+                {liveVersionItem && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold text-emerald-900">ฉบับที่กำลังใช้งานปัจจุบัน (1)</h3>
+                    <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-emerald-200 bg-white">
+                      {renderVersionRow(liveVersionItem)}
+                    </ul>
+                  </div>
+                )}
+
+                {archivedVersionItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold text-slate-600">ประวัติฉบับก่อนหน้า ({archivedVersionItems.length})</h3>
+                    <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      {archivedVersionItems.map(renderVersionRow)}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
