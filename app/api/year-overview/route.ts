@@ -20,15 +20,31 @@ export async function GET(req: NextRequest) {
     orderBy: { periodNo: "asc" },
   });
 
-  const schedules = await prisma.schedule.findMany({
-    where: { classGroupId: { in: classGroups.map(g => g.id) } },
-    include: { subject: true, room: true, period: true },
-  });
+  const groupIds = classGroups.map(g => g.id);
 
-  const lockedSlots = await prisma.lockedSlot.findMany({
-    where: { classGroupId: { in: classGroups.map(g => g.id) } },
-    include: { period: true },
-  });
+  const schedules = groupIds.length === 0
+    ? []
+    : await prisma.schedule.findMany({
+        where: {
+          OR: [
+            { classGroupId: { in: groupIds } },
+            { groups: { some: { classGroupId: { in: groupIds } } } },
+          ],
+        },
+        include: {
+          subject: true,
+          room: true,
+          period: true,
+          groups: { include: { classGroup: true } },
+        },
+      });
+
+  const lockedSlots = groupIds.length === 0
+    ? []
+    : await prisma.lockedSlot.findMany({
+        where: { classGroupId: { in: groupIds } },
+        include: { period: true },
+      });
 
   return NextResponse.json({ classGroups, periods, schedules, lockedSlots });
 }

@@ -54,6 +54,7 @@ export default function EditSchedulePage() {
   const [loadedGroup, setLoadedGroup] = useState<number | null>(null);
   const [hasLegacyTools, setHasLegacyTools] = useState(false);
   const [review, setReview] = useState<{ lesson: Schedule; target: MoveSlot } | null>(null);
+  const [highlightTarget, setHighlightTarget] = useState<MoveSlot | null>(null);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
 
   useEffect(() => {
@@ -343,7 +344,14 @@ export default function EditSchedulePage() {
                         <td key="lunch" className="bg-amber-50/40" />
                       )}
                       <td data-day={day} data-period={period.id}
-                        className={`px-1.5 py-1.5 transition-colors ${isOver ? "bg-indigo-50" : ""}`}
+                        data-replan-target={highlightTarget?.dayOfWeek === day && highlightTarget?.periodId === period.id ? "true" : undefined}
+                        className={`px-1.5 py-1.5 transition-colors ${
+                          highlightTarget?.dayOfWeek === day && highlightTarget?.periodId === period.id
+                            ? "bg-indigo-100/80 ring-2 ring-inset ring-indigo-500"
+                            : isOver
+                              ? "bg-indigo-50"
+                              : ""
+                        }`}
                         onDragOver={event => { if (dragging.current) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDragOver(dropKey); } }}
                         onDragLeave={() => setDragOver(null)}
                         onDrop={event => { if (dragging.current) { event.preventDefault(); handleDrop(day, period.id); } }}>
@@ -407,9 +415,10 @@ export default function EditSchedulePage() {
           initialTarget={review.target}
           periods={teachPeriods}
           rooms={rooms}
-          onCancel={() => setReview(null)}
-          onSaved={moveSaved}
+          onCancel={() => { setReview(null); setHighlightTarget(null); }}
+          onSaved={(draftNumber) => { setHighlightTarget(null); moveSaved(draftNumber); }}
           onRefresh={refreshSchedules}
+          onTargetChange={setHighlightTarget}
         />
       )}
     </div>

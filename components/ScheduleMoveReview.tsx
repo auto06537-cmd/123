@@ -28,6 +28,7 @@ type Props = {
   onCancel: () => void;
   onSaved: (draftNumber?: number) => void;
   onRefresh: () => void;
+  onTargetChange?: (target: MoveSlot) => void;
 };
 
 class ReplanRequestError extends Error {
@@ -55,7 +56,7 @@ function slotLabel(slot: ReplanSlotSnapshot) {
 }
 
 export default function ScheduleMoveReview({
-  scheduleId, subject, groups, teacher, from, initialTarget, periods, rooms, onCancel, onSaved, onRefresh,
+  scheduleId, subject, groups, teacher, from, initialTarget, periods, rooms, onCancel, onSaved, onRefresh, onTargetChange,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef(false);
@@ -106,6 +107,10 @@ export default function ScheduleMoveReview({
 
   const plans = preview ? [...(preview.directPlan ? [preview.directPlan] : []), ...preview.alternatives] : [];
   const plan = plans.find(item => item.planId === planId);
+
+  useEffect(() => {
+    onTargetChange?.(target);
+  }, [target, onTargetChange]);
 
   function changeTarget(next: MoveSlot) {
     setError("");
@@ -226,7 +231,7 @@ export default function ScheduleMoveReview({
           <label className="space-y-1 text-sm">
             <span className="text-xs font-medium text-slate-700">คาบปลายทาง</span>
             <select className={selectClass} value={target.periodId} onChange={event => changeTarget({ ...target, periodId: Number(event.target.value) })}>
-              {periods.map(period => <option value={period.id} key={period.id}>คาบ {period.periodNo} · {period.startTime}</option>)}
+              {periods.map(period => <option value={period.id} key={period.id}>คาบ {period.periodNo} · {period.startTime}–{period.endTime}</option>)}
             </select>
           </label>
           <label className="space-y-1 text-sm">

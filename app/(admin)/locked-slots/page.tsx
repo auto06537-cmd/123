@@ -1,6 +1,8 @@
 "use client";
 import { workspaceFetch } from "@/lib/workspace-fetch";
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import AdminWorkflowSteps from "@/components/AdminWorkflowSteps";
 
 interface ClassGroup { id: number; name: string; }
 interface Subject { id: number; code: string; name: string; }
@@ -87,10 +89,26 @@ export default function LockedSlotsPage() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-800">ล็อกคาบ</h1>
-        <p className="text-gray-500 text-sm mt-1">กำหนดคาบที่ไม่ให้ระบบจัดตาราง เช่น วิชาสามัญ กิจกรรม โฮมรูม</p>
+      <AdminWorkflowSteps current="locked-slots" />
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">ล็อกคาบ (ถ้าต้องการ)</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            ตรึงคาบกิจกรรมหรือวิชาที่ต้องอยู่เวลาเดิมก่อนสั่งจัดตาราง — หากไม่มีคาบที่ต้องล็อกสามารถข้ามไปจัดตารางได้ทันที
+          </p>
+        </div>
+        <Link
+          href="/schedules"
+          className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100"
+        >
+          ข้าม / ถัดไป: จัดตารางเรียน →
+        </Link>
       </div>
+      {loadError && (
+        <div role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {loadError}
+        </div>
+      )}
 
       {/* ฟอร์มล็อกคาบ */}
       <div className="bg-white rounded-xl border border-gray-100 p-5 mb-6">

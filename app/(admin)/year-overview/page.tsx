@@ -4,7 +4,15 @@ import { useEffect, useState } from "react";
 
 interface ClassGroup { id: number; name: string; pairKey: string | null; }
 interface Period { id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean; }
-interface Schedule { id: number; dayOfWeek: number; classGroupId: number; subject: { name: string; isCommon: boolean }; room: { name: string }; period: { id: number }; }
+interface Schedule {
+  id: number;
+  dayOfWeek: number;
+  classGroupId: number;
+  subject: { name: string; isCommon: boolean };
+  room: { name: string };
+  period: { id: number };
+  groups?: { classGroupId: number; classGroup?: { name: string } }[];
+}
 interface LockedSlot { dayOfWeek: number; classGroupId: number; label: string; period: { id: number }; }
 
 const DAYS = ["", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์"];
@@ -51,7 +59,12 @@ export default function YearOverviewPage() {
   const days = filterDay === 0 ? [1, 2, 3, 4, 5] : [filterDay];
 
   const getCell = (groupId: number, day: number, periodId: number) =>
-    schedules.find(s => s.classGroupId === groupId && s.dayOfWeek === day && s.period.id === periodId);
+    schedules.find(
+      s =>
+        s.dayOfWeek === day &&
+        s.period.id === periodId &&
+        (s.classGroupId === groupId || (s.groups ?? []).some(g => g.classGroupId === groupId)),
+    );
   const getLocked = (groupId: number, day: number, periodId: number) =>
     lockedSlots.find(l => l.classGroupId === groupId && l.dayOfWeek === day && l.period.id === periodId);
 

@@ -36,9 +36,10 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
           items: [
             { href: "/", icon: "🏠", label: "ภาพรวม" },
             { href: "/import", icon: "📥", label: "1. นำเข้าข้อมูล Excel" },
-            { href: "/schedules", icon: "⚡", label: "2. จัดตารางเรียน" },
-            { href: "/edit-schedule", icon: "✏️", label: "3. ตรวจและย้ายคาบ" },
-            { href: "/publications", icon: "🚀", label: "4. เผยแพร่ตาราง" },
+            { href: "/locked-slots", icon: "🔒", label: "2. ล็อกคาบ (ถ้าต้องการ)" },
+            { href: "/schedules", icon: "⚡", label: "3. จัดตารางเรียน" },
+            { href: "/edit-schedule", icon: "✏️", label: "4. ตรวจและย้ายคาบ" },
+            { href: "/publications", icon: "🚀", label: "5. เผยแพร่ตาราง" },
             publishedLink,
           ],
         },
@@ -59,7 +60,6 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
             { href: "/classgroups", icon: "👥", label: "ห้องนักเรียน" },
             { href: "/rooms", icon: "🚪", label: "ห้องเรียน" },
             { href: "/periods", icon: "⏰", label: "คาบเวลา" },
-            { href: "/locked-slots", icon: "🔒", label: "ล็อกคาบ" },
           ],
         },
       ]

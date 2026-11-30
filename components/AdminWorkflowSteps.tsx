@@ -4,9 +4,10 @@ import Link from "next/link";
 
 const WORKFLOW_STEPS = [
   { step: 1, key: "import", label: "นำเข้า Excel", href: "/import" },
-  { step: 2, key: "schedules", label: "จัดตารางเรียน", href: "/schedules" },
-  { step: 3, key: "edit-schedule", label: "ตรวจและย้ายคาบ", href: "/edit-schedule" },
-  { step: 4, key: "publications", label: "เผยแพร่ตาราง", href: "/publications" },
+  { step: 2, key: "locked-slots", label: "ล็อกคาบ (ถ้าต้องการ)", href: "/locked-slots" },
+  { step: 3, key: "schedules", label: "จัดตารางเรียน", href: "/schedules" },
+  { step: 4, key: "edit-schedule", label: "ตรวจและย้ายคาบ", href: "/edit-schedule" },
+  { step: 5, key: "publications", label: "เผยแพร่ตาราง", href: "/publications" },
 ] as const;
 
 export type WorkflowStepKey = (typeof WORKFLOW_STEPS)[number]["key"];
