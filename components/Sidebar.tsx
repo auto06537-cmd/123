@@ -125,6 +125,15 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
         </div>
       </div>
 
+      {/* แจ้งเตือนออกจากระบบไม่สำเร็จบนมือถือ (ใกล้ปุ่มออกจากระบบในแถบหัวสำหรับครูและ Viewer) */}
+      {!isManager && logoutError && (
+        <div className="border-b border-rose-200 bg-rose-50 px-4 py-2 md:hidden">
+          <p role="alert" className="text-xs font-medium text-rose-800">
+            ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง
+          </p>
+        </div>
+      )}
+
       {/* ชุดงานที่กำลังเปิด */}
       <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 md:px-5 md:py-3">
         <div className="flex items-center justify-between gap-2">
