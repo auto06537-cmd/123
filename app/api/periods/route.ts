@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { validatePeriodWindow } from "@/lib/period-time";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +9,14 @@ export async function GET(req: NextRequest) {
   if (!authz.ok) return authz.error;
   const { prisma } = authz;
 
-  const periods = await prisma.period.findMany({ orderBy: { periodNo: "asc" } });
+  const periods = await prisma.period.findMany({
+    orderBy: { periodNo: "asc" },
+    include: {
+      _count: {
+        select: { schedules: true, lockedSlots: true, teacherBusy: true },
+      },
+    },
+  });
   return NextResponse.json(periods);
 }
 
@@ -18,13 +26,25 @@ export async function POST(req: NextRequest) {
   const { prisma } = authz;
 
   try {
-    const { periodNo, startTime, endTime, isLunch } = await req.json();
-    if (!periodNo || !startTime || !endTime) {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
+    }
+    const existing = await prisma.period.findMany({
+      select: { id: true, periodNo: true, startTime: true, endTime: true },
+    });
+    const check = validatePeriodWindow(body as { periodNo: unknown; startTime: unknown; endTime: unknown }, existing);
+    if (!check.ok) {
+      return NextResponse.json({ error: check.error }, { status: check.status });
     }
 
     const period = await prisma.period.create({
-      data: { periodNo: Number(periodNo), startTime, endTime, isLunch: !!isLunch },
+      data: {
+        periodNo: check.periodNo,
+        startTime: check.startTime,
+        endTime: check.endTime,
+        isLunch: Boolean((body as { isLunch?: unknown }).isLunch),
+      },
     });
     return NextResponse.json(period, { status: 201 });
   } catch (error) {

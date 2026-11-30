@@ -4,8 +4,6 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import DevelopmentPreview from "@/components/DevelopmentPreview";
 
-type LoginMode = "email" | "admin";
-
 export default function LoginPageClient({
   previewEnabled,
   localDemoEnabled = false,
@@ -17,7 +15,6 @@ export default function LoginPageClient({
   googleEnabled?: boolean;
   nextPath?: string;
 }) {
-  const [mode, setMode] = useState<LoginMode>("email");
   const [pending, setPending] = useState(false);
   const [demoPending, setDemoPending] = useState(false);
   const [status, setStatus] = useState<{ message: string; ok: boolean } | null>(null);
@@ -47,7 +44,7 @@ export default function LoginPageClient({
 
   async function submitEmailLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || demoPending) return;
     const form = event.currentTarget;
     const { email, password } = Object.fromEntries(new FormData(form));
     setPending(true);
@@ -75,36 +72,6 @@ export default function LoginPageClient({
     }
   }
 
-  async function submitAdminLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) return;
-    const form = event.currentTarget;
-    const { username, password } = Object.fromEntries(new FormData(form));
-    setPending(true);
-    setStatus(null);
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-      const result = await response.json();
-      if (response.ok && result.ok === true) {
-        form.reset();
-        window.location.replace("/");
-      } else {
-        setStatus({
-          ok: false,
-          message: typeof result.error === "string" ? result.error : "ตรวจสอบการเข้าสู่ระบบไม่ได้ในขณะนี้",
-        });
-      }
-    } catch {
-      setStatus({ ok: false, message: "เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่" });
-    } finally {
-      setPending(false);
-    }
-  }
-
   if (showPreview && previewEnabled) {
     return <DevelopmentPreview onExit={() => setShowPreview(false)} />;
   }
@@ -119,157 +86,80 @@ export default function LoginPageClient({
           🗓️
         </div>
         <h1 className="text-2xl font-bold text-slate-900">ระบบจัดตารางเรียนอัตโนมัติ</h1>
-        <p className="mt-1 text-sm text-slate-600">เข้าสู่ระบบเพื่อเลือกชุดงาน จัดตาราง หรือตรวจดูตารางสอน</p>
+        <p className="mt-1 text-sm text-slate-600">เข้าสู่ระบบด้วยอีเมลหรือบัญชี Google เพื่อจัดการและตรวจดูตารางสอน</p>
       </div>
 
       <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm" role="tablist" aria-label="ประเภทการเข้าสู่ระบบ">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "email"}
-            onClick={() => { setMode("email"); setStatus(null); }}
-            className={`rounded-lg px-3 py-2 font-medium transition-colors ${
-              mode === "email" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            อีเมล / Google
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "admin"}
-            onClick={() => { setMode("admin"); setStatus(null); }}
-            className={`rounded-lg px-3 py-2 font-medium transition-colors ${
-              mode === "admin" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            ผู้ดูแลระบบเดิม
-          </button>
-        </div>
+        <h2 className="text-base font-semibold text-slate-900">เข้าสู่ระบบด้วยอีเมล</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          สำหรับผู้ดูแลชุดงาน ผู้ช่วยจัดตาราง ผู้ตรวจดู และครูผู้สอน
+        </p>
 
-        {mode === "email" ? (
-          <>
-            <p className="mt-4 text-xs text-slate-500">
-              สำหรับผู้ดูแลชุดงาน ผู้ช่วยจัดตาราง ผู้ตรวจดู และครูผู้สอน
-            </p>
-            <form method="post" onSubmit={submitEmailLogin} className="mt-4 space-y-4" aria-busy={pending}>
-              <div>
-                <label htmlFor="email" className="block text-sm font-medium text-slate-800">อีเมล</label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  maxLength={255}
-                  disabled={pending}
-                  placeholder="name@school.ac.th"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="email-password" className="block text-sm font-medium text-slate-800">รหัสผ่าน</label>
-                <input
-                  id="email-password"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  maxLength={72}
-                  disabled={pending}
-                  placeholder="กรอกรหัสผ่านของคุณ"
-                  className={inputClass}
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={pending}
-                className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-60"
-              >
-                {pending ? "กำลังตรวจสอบ…" : "เข้าสู่ระบบด้วยอีเมล"}
-              </button>
-              {status && (
-                <p
-                  role={status.ok ? "status" : "alert"}
-                  className={`rounded-lg border px-3.5 py-2.5 text-sm ${
-                    status.ok
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-800"
-                  }`}
-                >
-                  {status.message}
-                </p>
-              )}
-            </form>
-
-            <div className="mt-6 border-t border-slate-100 pt-5">
-              <p className="mb-2.5 text-xs font-medium text-slate-600">หรือเข้าสู่ระบบด้วยบัญชี Google</p>
-              {googleEnabled ? (
-                <a
-                  href={nextPath ? `/api/auth/google/start?next=${encodeURIComponent(nextPath)}` : "/api/auth/google/start"}
-                  className="block w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  เข้าสู่ระบบด้วย Google
-                </a>
-              ) : (
-                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                  Google Sign-In ยังไม่เปิดใช้งานในสภาพแวดล้อมนี้ กรุณาใช้อีเมลและรหัสผ่านด้านบน
-                </p>
-              )}
-            </div>
-          </>
-        ) : (
-          <form method="post" onSubmit={submitAdminLogin} className="mt-4 space-y-4" aria-busy={pending}>
-            <p className="text-xs text-slate-500">
-              สำหรับบัญชีผู้ดูแลระบบเดิมที่ยังใช้ชื่อผู้ใช้และรหัสผ่าน
-            </p>
-            <div>
-              <label htmlFor="username" className="block text-sm font-medium text-slate-800">ชื่อผู้ใช้ผู้ดูแลเดิม</label>
-              <input
-                id="username"
-                name="username"
-                autoComplete="username"
-                required
-                maxLength={128}
-                disabled={pending}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-slate-800">รหัสผ่าน</label>
-              <input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                maxLength={72}
-                disabled={pending}
-                className={inputClass}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={pending}
-              className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-60"
+        <form method="post" onSubmit={submitEmailLogin} className="mt-4 space-y-4" aria-busy={pending}>
+          <div>
+            <label htmlFor="email" className="block text-sm font-medium text-slate-800">อีเมล</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={255}
+              disabled={pending || demoPending}
+              placeholder="name@school.ac.th"
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="email-password" className="block text-sm font-medium text-slate-800">รหัสผ่าน</label>
+            <input
+              id="email-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={72}
+              disabled={pending || demoPending}
+              placeholder="กรอกรหัสผ่านของคุณ"
+              className={inputClass}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={pending || demoPending}
+            className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {pending ? "กำลังตรวจสอบ…" : "เข้าสู่ระบบด้วยอีเมล"}
+          </button>
+          {status && (
+            <p
+              role={status.ok ? "status" : "alert"}
+              className={`rounded-lg border px-3.5 py-2.5 text-sm ${
+                status.ok
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-rose-200 bg-rose-50 text-rose-800"
+              }`}
             >
-              {pending ? "กำลังตรวจสอบ…" : "เข้าสู่ระบบผู้ดูแล"}
-            </button>
-            {status && (
-              <p
-                role={status.ok ? "status" : "alert"}
-                className={`rounded-lg border px-3.5 py-2.5 text-sm ${
-                  status.ok
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-rose-200 bg-rose-50 text-rose-800"
-                }`}
-              >
-                {status.message}
-              </p>
-            )}
-          </form>
-        )}
+              {status.message}
+            </p>
+          )}
+        </form>
+
+        <div className="mt-6 border-t border-slate-100 pt-5">
+          <p className="mb-2.5 text-xs font-medium text-slate-600">หรือเข้าสู่ระบบด้วยบัญชี Google</p>
+          {googleEnabled ? (
+            <a
+              href={nextPath ? `/api/auth/google/start?next=${encodeURIComponent(nextPath)}` : "/api/auth/google/start"}
+              className="block w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              เข้าสู่ระบบด้วย Google
+            </a>
+          ) : (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              Google Sign-In ยังไม่เปิดใช้งานในสภาพแวดล้อมนี้ กรุณาใช้อีเมลและรหัสผ่านด้านบน
+            </p>
+          )}
+        </div>
 
         <p className="mt-6 border-t border-slate-100 pt-4 text-center text-sm text-slate-600">
           ยังไม่มีบัญชี?{" "}

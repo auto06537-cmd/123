@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { validatePeriodWindow } from "@/lib/period-time";
 import { NextRequest, NextResponse } from "next/server";
 
 type RouteContext = { params: { id: string } };
@@ -18,16 +19,33 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    const { periodNo, startTime, endTime, isLunch } = await req.json();
-    if (!periodNo || !startTime || !endTime) {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
     }
+    const existing = await prisma.period.findMany({
+      select: { id: true, periodNo: true, startTime: true, endTime: true },
+    });
+    const check = validatePeriodWindow(
+      body as { periodNo: unknown; startTime: unknown; endTime: unknown },
+      existing,
+      id,
+    );
+    if (!check.ok) {
+      return NextResponse.json({ error: check.error }, { status: check.status });
+    }
 
+    const affectedDraftSchedules = await prisma.schedule.count({ where: { periodId: id } });
     const period = await prisma.period.update({
       where: { id },
-      data: { periodNo: Number(periodNo), startTime, endTime, isLunch: !!isLunch },
+      data: {
+        periodNo: check.periodNo,
+        startTime: check.startTime,
+        endTime: check.endTime,
+        isLunch: Boolean((body as { isLunch?: unknown }).isLunch),
+      },
     });
-    return NextResponse.json(period);
+    return NextResponse.json({ ...period, affectedDraftSchedules });
   } catch (error) {
     if (errorCode(error) === "P2025") {
       return NextResponse.json({ error: "ไม่พบคาบเรียน" }, { status: 404 });
