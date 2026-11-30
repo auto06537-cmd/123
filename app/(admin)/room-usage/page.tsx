@@ -16,17 +16,30 @@ export default function RoomUsagePage() {
   const [summary, setSummary] = useState<Summary[]>([]);
   const [selectedRoom, setSelectedRoom] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    workspaceFetch("/api/room-usage").then((r) => r.json()).then((data) => {
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const r = await workspaceFetch("/api/room-usage");
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !data || !Array.isArray(data.rooms) || !Array.isArray(data.periods)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดข้อมูลการใช้ห้องเรียนได้");
+      }
       setRooms(data.rooms);
       setPeriods(data.periods);
-      setUsage(data.usage);
-      setSummary(data.summary);
-      if (data.rooms.length > 0) setSelectedRoom(data.rooms[0].id);
+      setUsage(data.usage && typeof data.usage === "object" ? data.usage : {});
+      setSummary(Array.isArray(data.summary) ? data.summary : []);
+      setSelectedRoom(data.rooms.length > 0 ? data.rooms[0].id : null);
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : "ไม่สามารถโหลดข้อมูลการใช้ห้องเรียนได้");
+    } finally {
       setLoading(false);
-    });
-  }, []);
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
 
   const getCell = (roomId: number, day: number, periodId: number) =>
     usage[roomId]?.[`${day}-${periodId}`];
@@ -35,7 +48,22 @@ export default function RoomUsagePage() {
   const roomSummary = summary.find((s) => s.roomId === selectedRoom);
 
   if (loading) {
-    return <div className="text-center py-12 text-gray-400">กำลังโหลด...</div>;
+    return <div role="status" className="py-12 text-center text-slate-500">กำลังโหลด...</div>;
+  }
+
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+        >
+          ลองใหม่
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -44,6 +72,12 @@ export default function RoomUsagePage() {
         <h1 className="text-2xl font-semibold text-gray-800">การใช้ห้องเรียน</h1>
         <p className="text-gray-500 text-sm mt-1">ดูว่าห้องไหนว่างหรือไม่ว่างในแต่ละคาบ</p>
       </div>
+
+      {rooms.length === 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white py-12 text-center text-sm text-slate-500">
+          ยังไม่มีข้อมูลห้องเรียนในชุดงานนี้
+        </div>
+      )}
 
       {/* สรุปทุกห้อง */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-6">

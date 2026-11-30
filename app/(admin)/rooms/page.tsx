@@ -8,9 +8,23 @@ export default function RoomsPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [form, setForm] = useState({ name: "", capacity: "40" });
   const [editId, setEditId] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState("");
 
-  const load = () => workspaceFetch("/api/rooms").then((r) => r.json()).then(setRooms);
-  useEffect(() => { load(); }, []);
+  const load = async () => {
+    setLoadError("");
+    try {
+      const r = await workspaceFetch("/api/rooms");
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !Array.isArray(data)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดข้อมูลห้องเรียนได้");
+      }
+      setRooms(data);
+    } catch (err) {
+      setRooms([]);
+      setLoadError(err instanceof Error && err.message ? err.message : "ไม่สามารถโหลดข้อมูลห้องเรียนได้");
+    }
+  };
+  useEffect(() => { void load(); }, []);
 
   const save = async () => {
     const method = editId ? "PUT" : "POST";
@@ -30,6 +44,14 @@ export default function RoomsPage() {
         <h1 className="text-2xl font-semibold text-gray-800">ห้องเรียน</h1>
         <p className="text-gray-500 text-sm mt-1">ห้องเรียนฟิสิคอลที่ใช้จัดตาราง</p>
       </div>
+      {loadError && (
+        <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => void load()} className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+            ลองใหม่
+          </button>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-gray-100 p-5 mb-6">
         <h2 className="font-medium text-gray-700 mb-4">{editId ? "แก้ไขห้องเรียน" : "เพิ่มห้องเรียน"}</h2>

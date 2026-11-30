@@ -22,18 +22,33 @@ export default function TeachersPage() {
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [selectedSubjects, setSelectedSubjects] = useState<number[]>([]);
   const [busyForm, setBusyForm] = useState({ dayOfWeek: "1", periodId: "", reason: "" });
+  const [loadError, setLoadError] = useState("");
 
   const load = async () => {
-    const [t, s, p] = await Promise.all([
-      workspaceFetch("/api/teachers").then((r) => r.json()),
-      workspaceFetch("/api/subjects").then((r) => r.json()),
-      workspaceFetch("/api/periods").then((r) => r.json()),
-    ]);
-    setTeachers(t); setSubjects(s);
-    setPeriods(p.filter((p: Period & { isLunch: boolean }) => !p.isLunch));
+    setLoadError("");
+    try {
+      const [tr, sr, pr] = await Promise.all([
+        workspaceFetch("/api/teachers"),
+        workspaceFetch("/api/subjects"),
+        workspaceFetch("/api/periods"),
+      ]);
+      const [t, s, p] = await Promise.all([
+        tr.json().catch(() => null),
+        sr.json().catch(() => null),
+        pr.json().catch(() => null),
+      ]);
+      if (!tr.ok || !Array.isArray(t) || !sr.ok || !Array.isArray(s) || !pr.ok || !Array.isArray(p)) {
+        throw new Error("ไม่สามารถโหลดข้อมูลครู รายวิชา หรือคาบเวลาได้");
+      }
+      setTeachers(t);
+      setSubjects(s);
+      setPeriods(p.filter((item: Period & { isLunch: boolean }) => !item.isLunch));
+    } catch (err) {
+      setLoadError(err instanceof Error && err.message ? err.message : "ไม่สามารถโหลดข้อมูลครูได้");
+    }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const save = async () => {
     const method = editId ? "PUT" : "POST";

@@ -1,5 +1,8 @@
 import LoginPageClient from "@/components/LoginPageClient";
 import { isDevelopmentPreviewEnabled } from "@/lib/development-preview-access";
+import { isLocalDemoModeEnabled } from "@/lib/local-demo";
+
+export const dynamic = "force-dynamic";
 
 export default function LoginPage({
   searchParams,
@@ -12,6 +15,7 @@ export default function LoginPage({
     process.env.NODE_ENV,
     process.env.ENABLE_UI_PREVIEW,
   );
+  const localDemoEnabled = isLocalDemoModeEnabled();
   const googleEnabled = Boolean(
     process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim(),
   );
@@ -20,6 +24,7 @@ export default function LoginPage({
   return (
     <LoginPageClient
       previewEnabled={previewEnabled}
+      localDemoEnabled={localDemoEnabled}
       googleEnabled={googleEnabled}
       nextPath={nextPath}
     />

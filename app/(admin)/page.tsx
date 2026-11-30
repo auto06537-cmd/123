@@ -13,29 +13,42 @@ interface Stats {
 export default function DashboardPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setError("");
+    const readArray = async (path: string) => {
+      const response = await workspaceFetch(path, { signal: controller.signal });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(data)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "โหลดข้อมูลภาพรวมไม่ได้");
+      }
+      return data;
+    };
     Promise.all([
-      workspaceFetch("/api/subjects", { signal: controller.signal }).then((r) => r.json()),
-      workspaceFetch("/api/rooms", { signal: controller.signal }).then((r) => r.json()),
-      workspaceFetch("/api/classgroups", { signal: controller.signal }).then((r) => r.json()),
-      workspaceFetch("/api/periods", { signal: controller.signal }).then((r) => r.json()),
+      readArray("/api/subjects"),
+      readArray("/api/rooms"),
+      readArray("/api/classgroups"),
+      readArray("/api/periods"),
     ])
       .then(([subjects, rooms, classGroups, periods]) => {
         if (controller.signal.aborted) return;
         setStats({
-          subjects: Array.isArray(subjects) ? subjects.length : 0,
-          rooms: Array.isArray(rooms) ? rooms.length : 0,
-          classGroups: Array.isArray(classGroups) ? classGroups.length : 0,
-          periods: Array.isArray(periods) ? periods.filter((p: { isLunch: boolean }) => !p.isLunch).length : 0,
+          subjects: subjects.length,
+          rooms: rooms.length,
+          classGroups: classGroups.length,
+          periods: periods.filter((p: { isLunch: boolean }) => !p.isLunch).length,
         });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setError("โหลดข้อมูลภาพรวมไม่ได้ กรุณาลองรีเฟรชหน้าเว็บ");
+      .catch((cause) => {
+        if (!controller.signal.aborted) {
+          setStats(null);
+          setError(cause instanceof Error && cause.message ? cause.message : "โหลดข้อมูลภาพรวมไม่ได้ กรุณาลองใหม่อีกครั้ง");
+        }
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const cards = [
     { label: "รายวิชา", value: stats?.subjects ?? "—", icon: "📚", href: "/subjects", color: "bg-indigo-50 text-indigo-700" },
@@ -93,8 +106,15 @@ export default function DashboardPage() {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          {error}
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setAttempt(value => value + 1)}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            ลองใหม่
+          </button>
         </div>
       )}
 

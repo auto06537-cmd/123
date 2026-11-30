@@ -20,9 +20,23 @@ export default function SubjectsPage() {
   const [editId, setEditId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
-  const load = () => workspaceFetch("/api/subjects").then((r) => r.json()).then(setSubjects);
-  useEffect(() => { load(); }, []);
+  const load = async () => {
+    setLoadError("");
+    try {
+      const r = await workspaceFetch("/api/subjects");
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !Array.isArray(data)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดรายวิชาได้");
+      }
+      setSubjects(data);
+    } catch (err) {
+      setSubjects([]);
+      setLoadError(err instanceof Error && err.message ? err.message : "ไม่สามารถโหลดรายวิชาได้");
+    }
+  };
+  useEffect(() => { void load(); }, []);
 
   const save = async () => {
     setLoading(true);
@@ -77,6 +91,14 @@ export default function SubjectsPage() {
         <h1 className="text-2xl font-semibold text-gray-800">รายวิชา</h1>
         <p className="text-gray-500 text-sm mt-1">จัดการรายวิชาและจำนวนคาบต่อสัปดาห์</p>
       </div>
+      {loadError && (
+        <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => void load()} className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+            ลองใหม่
+          </button>
+        </div>
+      )}
 
       {deleteError && <p role="alert" className="mb-4 text-sm text-red-700">{deleteError}</p>}
 

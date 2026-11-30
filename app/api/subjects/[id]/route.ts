@@ -1,15 +1,12 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { positiveInt } from "../../schedules/data";
 import { subjectInput, subjectYearsInput } from "../input";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const id = positiveInt(params.id);
   if (!id) return NextResponse.json({ error: "รหัสวิชาไม่ถูกต้อง" }, { status: 400 });
@@ -39,11 +36,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const id = positiveInt(params.id);
   if (!id) return NextResponse.json({ error: "รหัสวิชาไม่ถูกต้อง" }, { status: 400 });

@@ -12,11 +12,19 @@ export default function PeriodsPage() {
   const [message, setMessage] = useState("");
 
   const load = async () => {
-    const response = await workspaceFetch("/api/periods");
-    if (!response.ok) throw new Error("โหลดข้อมูลคาบเรียนไม่สำเร็จ");
-    setPeriods(await response.json());
+    try {
+      const response = await workspaceFetch("/api/periods");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(data)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "โหลดข้อมูลคาบเรียนไม่สำเร็จ");
+      }
+      setPeriods(data);
+    } catch (error) {
+      setPeriods([]);
+      setMessage(error instanceof Error ? error.message : "โหลดข้อมูลคาบเรียนไม่สำเร็จ");
+    }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const save = async () => {
     if (editId === null || !form) return;

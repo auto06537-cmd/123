@@ -35,7 +35,12 @@ export default function PrintPage() {
   const [advisorName, setAdvisorName] = useState("");
 
   useEffect(() => {
-    workspaceFetch("/api/classgroups").then(r => r.json()).then(setGroups);
+    workspaceFetch("/api/classgroups")
+      .then(async r => {
+        const d = await r.json().catch(() => null);
+        if (r.ok && Array.isArray(d)) setGroups(d);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {

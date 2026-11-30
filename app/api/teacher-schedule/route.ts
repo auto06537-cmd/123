@@ -1,16 +1,13 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { positiveInt, scheduleInclude, scheduleOrder } from "../schedules/data";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:read_draft");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { searchParams } = new URL(req.url);
   const teacherId = positiveInt(searchParams.get("teacherId"));

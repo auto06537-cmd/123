@@ -166,6 +166,7 @@ async function setupHarness(t) {
 
   const teacherScheduleRoute = transpile("app/api/teacher-schedule/route.ts", {
     "next/server": nextServer,
+    "@/lib/authorization": authzExports,
     "@/lib/auth": auth,
     "@/lib/workspace-session": wsExports,
     "../schedules/data": schedData,

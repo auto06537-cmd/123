@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  createUserSession,
+  getAppOrigin,
+  setAdminSessionCookie,
+  setUserSessionCookie,
+} from "@/lib/auth";
+import { ensureLocalDemoWorkspace, isLocalDemoModeEnabled } from "@/lib/local-demo";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
+
+function reply(body: object, status: number) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(req: NextRequest) {
+  if (!isLocalDemoModeEnabled()) {
+    return reply({ error: "โหมดทดลองใช้งานไม่ได้ในสภาพแวดล้อมนี้" }, 404);
+  }
+
+  const origin = getAppOrigin();
+  if (!origin || req.headers.get("origin") !== origin.origin) {
+    return reply({ error: "ไม่อนุญาตให้ส่งคำขอจากต้นทางนี้" }, 403);
+  }
+
+  try {
+    const { userId, workspaceId } = await ensureLocalDemoWorkspace(prisma);
+    const session = await createUserSession(userId, req, workspaceId, {
+      revokeAdminSession: true,
+    });
+    const response = reply({ ok: true, redirectTo: "/" }, 200);
+    setAdminSessionCookie(response, origin, "", new Date(0));
+    setUserSessionCookie(response, origin, session.token, session.expiresAt);
+    return response;
+  } catch {
+    return reply({ error: "ไม่สามารถเปิดโหมดทดลองได้ในขณะนี้" }, 500);
+  }
+}

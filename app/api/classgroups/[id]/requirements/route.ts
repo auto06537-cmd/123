@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { denyUnlessAdmin } from "@/lib/auth";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { isSubjectEligible } from "@/lib/group-subject-requirements";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
 import { isObject, positiveInt } from "@/app/api/schedules/data";
@@ -12,11 +11,9 @@ function reply(body: object, status = 200) {
 }
 
 export async function GET(req: NextRequest, { params }: Context) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:read_draft");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
   const id = positiveInt(params.id);
   if (!id) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
   try {
@@ -36,11 +33,9 @@ export async function GET(req: NextRequest, { params }: Context) {
 }
 
 export async function PUT(req: NextRequest, { params }: Context) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
   const id = positiveInt(params.id);
   if (!id) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
   try {

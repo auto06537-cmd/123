@@ -1,15 +1,12 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:read_draft");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const rooms = await prisma.room.findMany({ orderBy: { name: "asc" } });
   const periods = await prisma.period.findMany({ where: { isLunch: false }, orderBy: { periodNo: "asc" } });
@@ -23,6 +20,7 @@ export async function GET(req: NextRequest) {
   for (const room of rooms) usage[room.id] = {};
 
   for (const s of schedules) {
+    if (!usage[s.roomId]) usage[s.roomId] = {};
     const key = `${s.dayOfWeek}-${s.periodId}`;
     usage[s.roomId][key] = { subject: s.subject.name, classGroup: s.classGroup.name };
   }
@@ -31,7 +29,13 @@ export async function GET(req: NextRequest) {
   const totalSlots = 5 * periods.length;
   const summary = rooms.map((r) => {
     const usedCount = Object.keys(usage[r.id] ?? {}).length;
-    return { roomId: r.id, roomName: r.name, used: usedCount, total: totalSlots, percent: Math.round((usedCount / totalSlots) * 100) };
+    return {
+      roomId: r.id,
+      roomName: r.name,
+      used: usedCount,
+      total: totalSlots,
+      percent: totalSlots > 0 ? Math.round((usedCount / totalSlots) * 100) : 0,
+    };
   });
 
   return NextResponse.json({ rooms, periods, usage, summary });

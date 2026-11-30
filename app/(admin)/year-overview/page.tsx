@@ -17,20 +17,34 @@ export default function YearOverviewPage() {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [lockedSlots, setLockedSlots] = useState<LockedSlot[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [filterDay, setFilterDay] = useState(0); // 0 = ทุกวัน
 
   const load = async (y: number) => {
     setLoading(true);
-    const res = await workspaceFetch(`/api/year-overview?year=${y}`);
-    const data = await res.json();
-    setClassGroups(data.classGroups);
-    setPeriods(data.periods);
-    setSchedules(data.schedules);
-    setLockedSlots(data.lockedSlots);
-    setLoading(false);
+    setError("");
+    try {
+      const res = await workspaceFetch(`/api/year-overview?year=${y}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !Array.isArray(data.classGroups) || !Array.isArray(data.periods)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดตารางสรุปรายชั้นปีได้");
+      }
+      setClassGroups(data.classGroups);
+      setPeriods(data.periods);
+      setSchedules(Array.isArray(data.schedules) ? data.schedules : []);
+      setLockedSlots(Array.isArray(data.lockedSlots) ? data.lockedSlots : []);
+    } catch (cause) {
+      setClassGroups([]);
+      setPeriods([]);
+      setSchedules([]);
+      setLockedSlots([]);
+      setError(cause instanceof Error && cause.message ? cause.message : "ไม่สามารถโหลดตารางสรุปรายชั้นปีได้");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { load(year); }, [year]);
+  useEffect(() => { void load(year); }, [year]);
 
   const teachPeriods = periods.filter(p => !p.isLunch);
   const lunchPeriod = periods.find(p => p.isLunch);
@@ -76,13 +90,28 @@ export default function YearOverviewPage() {
         </div>
       </div>
 
-      {loading && <div className="text-center py-12 text-gray-400">กำลังโหลด...</div>}
-
-      {!loading && classGroups.length === 0 && (
-        <div className="text-center py-12 text-gray-400">ไม่มีห้องนักเรียนในชั้นปี {year}</div>
+      {error && (
+        <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void load(year)}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            ลองใหม่
+          </button>
+        </div>
       )}
 
-      {!loading && classGroups.length > 0 && (
+      {loading && <div role="status" className="text-center py-12 text-slate-500">กำลังโหลด...</div>}
+
+      {!loading && !error && classGroups.length === 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white py-12 text-center text-sm text-slate-500">
+          ยังไม่มีห้องนักเรียนในชั้นปี ปวช.{year}
+        </div>
+      )}
+
+      {!loading && !error && classGroups.length > 0 && (
         <div className="overflow-x-auto">
           <table className="text-xs border-collapse" style={{ minWidth: `${120 + classGroups.length * 130}px` }}>
             <thead>

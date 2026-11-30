@@ -15,9 +15,23 @@ export default function ClassGroupsPage() {
   const [calendarId, setCalendarId] = useState<number | null>(null);
   const calendarGroup = groups.find(group => group.id === calendarId);
   const [requirementsGroup, setRequirementsGroup] = useState<ClassGroup | null>(null);
+  const [loadError, setLoadError] = useState("");
 
-  const load = () => workspaceFetch("/api/classgroups").then((r) => r.json()).then(setGroups);
-  useEffect(() => { load(); }, []);
+  const load = async () => {
+    setLoadError("");
+    try {
+      const r = await workspaceFetch("/api/classgroups");
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !Array.isArray(data)) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดข้อมูลห้องนักเรียนได้");
+      }
+      setGroups(data);
+    } catch (err) {
+      setGroups([]);
+      setLoadError(err instanceof Error && err.message ? err.message : "ไม่สามารถโหลดข้อมูลห้องนักเรียนได้");
+    }
+  };
+  useEffect(() => { void load(); }, []);
 
   const save = async () => {
     const method = editId ? "PUT" : "POST";

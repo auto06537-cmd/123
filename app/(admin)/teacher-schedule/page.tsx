@@ -33,22 +33,64 @@ export default function TeacherSchedulePage() {
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [totalPeriods, setTotalPeriods] = useState(0);
   const [summary, setSummary] = useState<{ day: number; count: number }[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    workspaceFetch("/api/teachers").then((r) => r.json()).then((data) => {
-      setTeachers(data);
-      if (data.length > 0) loadSchedule(data[0]);
-    });
-    workspaceFetch("/api/periods").then((r) => r.json()).then(setPeriods);
-  }, []);
+  const loadInitial = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [teachersRes, periodsRes] = await Promise.all([
+        workspaceFetch("/api/teachers"),
+        workspaceFetch("/api/periods"),
+      ]);
+      const [teachersData, periodsData] = await Promise.all([
+        teachersRes.json().catch(() => null),
+        periodsRes.json().catch(() => null),
+      ]);
+      if (!teachersRes.ok || !Array.isArray(teachersData)) {
+        throw new Error(teachersData && typeof teachersData.error === "string" ? teachersData.error : "ไม่สามารถโหลดรายชื่อครูได้");
+      }
+      if (!periodsRes.ok || !Array.isArray(periodsData)) {
+        throw new Error(periodsData && typeof periodsData.error === "string" ? periodsData.error : "ไม่สามารถโหลดคาบเวลาได้");
+      }
+      setTeachers(teachersData);
+      setPeriods(periodsData);
+      if (teachersData.length > 0) {
+        await loadSchedule(teachersData[0]);
+      } else {
+        setSelectedTeacher(null);
+        setSchedules([]);
+        setTotalPeriods(0);
+        setSummary([]);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : "ไม่สามารถโหลดข้อมูลตารางสอนครูได้");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadInitial(); }, []);
 
   const loadSchedule = async (teacher: Teacher) => {
     setSelectedTeacher(teacher);
-    const res = await workspaceFetch(`/api/teacher-schedule?teacherId=${teacher.id}`);
-    const data = await res.json();
-    setSchedules(data.schedules ?? []);
-    setTotalPeriods(data.total ?? 0);
-    setSummary(data.summary ?? []);
+    setError("");
+    try {
+      const res = await workspaceFetch(`/api/teacher-schedule?teacherId=${teacher.id}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        throw new Error(data && typeof data.error === "string" ? data.error : "ไม่สามารถโหลดตารางสอนของครูได้");
+      }
+      setSchedules(Array.isArray(data.schedules) ? data.schedules : []);
+      setTotalPeriods(typeof data.total === "number" ? data.total : 0);
+      setSummary(Array.isArray(data.summary) ? data.summary : []);
+    } catch (cause) {
+      setSchedules([]);
+      setTotalPeriods(0);
+      setSummary([]);
+      setError(cause instanceof Error && cause.message ? cause.message : "ไม่สามารถโหลดตารางสอนของครูได้");
+    }
   };
 
   const getCell = (day: number, periodId: number) =>
@@ -73,6 +115,25 @@ export default function TeacherSchedulePage() {
         <h1 className="text-2xl font-semibold text-gray-800">ตารางสอนครู</h1>
         <p className="text-gray-500 text-sm mt-1">ดูตารางสอนของครูแต่ละคน</p>
       </div>
+
+      {error && (
+        <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadInitial()}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            ลองใหม่
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && teachers.length === 0 && (
+        <div className="mb-5 rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+          ยังไม่มีข้อมูลครูผู้สอนในชุดงานนี้
+        </div>
+      )}
 
       {/* เลือกครู */}
       <div className="flex gap-2 mb-5 flex-wrap">

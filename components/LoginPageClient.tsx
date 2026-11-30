@@ -8,17 +8,42 @@ type LoginMode = "email" | "admin";
 
 export default function LoginPageClient({
   previewEnabled,
+  localDemoEnabled = false,
   googleEnabled = false,
   nextPath,
 }: {
   previewEnabled: boolean;
+  localDemoEnabled?: boolean;
   googleEnabled?: boolean;
   nextPath?: string;
 }) {
   const [mode, setMode] = useState<LoginMode>("email");
   const [pending, setPending] = useState(false);
+  const [demoPending, setDemoPending] = useState(false);
   const [status, setStatus] = useState<{ message: string; ok: boolean } | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+
+  async function enterLocalDemo() {
+    if (pending || demoPending) return;
+    setDemoPending(true);
+    setStatus(null);
+    try {
+      const response = await fetch("/api/auth/demo-login", { method: "POST" });
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.ok === true) {
+        window.location.replace(typeof result.redirectTo === "string" ? result.redirectTo : "/");
+      } else {
+        setStatus({
+          ok: false,
+          message: typeof result?.error === "string" ? result.error : "ไม่สามารถเปิดโหมดทดลองได้ในขณะนี้",
+        });
+      }
+    } catch {
+      setStatus({ ok: false, message: "เชื่อมต่อระบบไม่ได้ กรุณาลองใหม่" });
+    } finally {
+      setDemoPending(false);
+    }
+  }
 
   async function submitEmailLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -252,6 +277,23 @@ export default function LoginPageClient({
             สมัครบัญชีใหม่
           </Link>
         </p>
+
+        {localDemoEnabled && (
+          <div className="mt-5 border-t border-slate-100 pt-5">
+            <p className="mb-2 text-xs font-medium text-slate-700">ทดสอบใช้งานบนเครื่องนี้ทันที (Localhost เท่านั้น)</p>
+            <button
+              type="button"
+              disabled={pending || demoPending}
+              onClick={() => void enterLocalDemo()}
+              className="w-full rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
+            >
+              {demoPending ? "กำลังเตรียมชุดงานทดลอง…" : "เข้าโหมดทดลอง"}
+            </button>
+            <p className="mt-1.5 text-xs text-slate-500">
+              เข้าสู่บัญชี Owner ทดลองพร้อมชุดงานตัวอย่างผ่านเซสชันปกติ (ปิดอัตโนมัติบน Staging/Production)
+            </p>
+          </div>
+        )}
 
         {previewEnabled && (
           <div className="mt-5 border-t border-slate-100 pt-5">

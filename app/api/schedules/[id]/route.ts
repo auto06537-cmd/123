@@ -1,15 +1,12 @@
 import { isWeeklyClosed, noClassroomTimetable } from "@/lib/school-calendar";
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 import { isObject, positiveInt, scheduleInclude } from "../data";
 
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const id = positiveInt(params.id);
   const body: unknown = await req.json().catch(() => null);
@@ -76,11 +73,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const id = positiveInt(params.id);
   if (!id) return NextResponse.json({ error: "รหัสคาบไม่ถูกต้อง" }, { status: 400 });

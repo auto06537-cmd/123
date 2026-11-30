@@ -1,14 +1,11 @@
-import { denyUnlessAdmin } from "@/lib/auth";
+import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveBusinessWorkspace } from "@/lib/workspace-session";
 
 // เพิ่มคาบไม่ว่างของครู
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { dayOfWeek, periodId, reason } = await req.json();
   const teacherId = Number(params.id);
@@ -25,11 +22,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
 // ลบคาบไม่ว่างของครู
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
-  const denied = await denyUnlessAdmin(req);
-  if (denied) return denied;
-  const scope = await resolveBusinessWorkspace(req);
-  if ("error" in scope) return scope.error;
-  const { prisma } = scope;
+  const authz = await authorizeWorkspaceAccess(req, "workspace:write");
+  if (!authz.ok) return authz.error;
+  const { prisma } = authz;
 
   const { searchParams } = new URL(req.url);
   const busyId = searchParams.get("busyId");

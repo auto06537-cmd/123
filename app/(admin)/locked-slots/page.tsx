@@ -17,22 +17,47 @@ export default function LockedSlotsPage() {
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
   const [form, setForm] = useState({ dayOfWeek: "1", periodId: "", subjectId: "", label: "" });
   const [applyAll, setApplyAll] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   const load = async (groupId: number) => {
-    const res = await workspaceFetch(`/api/locked-slots?classGroupId=${groupId}`);
-    setSlots(await res.json());
+    try {
+      const res = await workspaceFetch(`/api/locked-slots?classGroupId=${groupId}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data)) throw new Error("ไม่สามารถโหลดคาบที่ล็อกได้");
+      setSlots(data);
+    } catch (err) {
+      setSlots([]);
+      setLoadError(err instanceof Error ? err.message : "ไม่สามารถโหลดคาบที่ล็อกได้");
+    }
   };
 
   useEffect(() => {
+    setLoadError("");
     Promise.all([
-      workspaceFetch("/api/classgroups").then(r => r.json()),
-      workspaceFetch("/api/subjects").then(r => r.json()),
-      workspaceFetch("/api/periods").then(r => r.json()),
-    ]).then(([g, s, p]) => {
-      setGroups(g); setSubjects(s);
-      setPeriods(p.filter((x: Period) => !x.isLunch));
-      if (g.length > 0) { setSelectedGroup(g[0].id); load(g[0].id); }
-    });
+      workspaceFetch("/api/classgroups"),
+      workspaceFetch("/api/subjects"),
+      workspaceFetch("/api/periods"),
+    ])
+      .then(async ([gr, sr, pr]) => {
+        const [g, s, p] = await Promise.all([
+          gr.json().catch(() => null),
+          sr.json().catch(() => null),
+          pr.json().catch(() => null),
+        ]);
+        if (!gr.ok || !Array.isArray(g) || !sr.ok || !Array.isArray(s) || !pr.ok || !Array.isArray(p)) {
+          throw new Error("ไม่สามารถโหลดข้อมูลสำหรับหน้าล็อกคาบได้");
+        }
+        setGroups(g);
+        setSubjects(s);
+        setPeriods(p.filter((x: Period) => !x.isLunch));
+        if (g.length > 0) {
+          setSelectedGroup(g[0].id);
+          void load(g[0].id);
+        }
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : "ไม่สามารถโหลดข้อมูลสำหรับหน้าล็อกคาบได้");
+      });
   }, []);
 
   const save = async () => {

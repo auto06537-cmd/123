@@ -24,6 +24,7 @@ test("teacher schedule validates IDs and counts a shared lesson once", async () 
     } } },
   };
   bindings.resolveBusinessWorkspace = async () => ({ prisma: bindings.prisma, workspaceId: 1 });
+  bindings.authorizeWorkspaceAccess = async () => ({ ok: true, prisma: bindings.prisma, workspaceId: 1 });
   const get = load("route.ts", bindings, "GET");
   for (const query of ["", "?teacherId=", "?teacherId=abc", "?teacherId=-1", "?teacherId=1.5", "?teacherId=2147483648"]) {
     assert.equal((await get({ url: "https://example.test/" + query })).status, 400);
