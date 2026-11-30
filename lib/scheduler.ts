@@ -25,9 +25,9 @@ interface Unplaced {
   reason: string;
 }
 
-type Plan<T> = T & { unplaced: Unplaced[]; requirements: string };
+type Plan<T> = T & { unplaced: Unplaced[]; requirements: string; termId?: number | null };
 type AssignmentMap = Map<number, Assignment[]>;
-type PendingPlan<T> = T & { unplaced?: Unplaced[]; requirements?: string };
+type PendingPlan<T> = T & { unplaced?: Unplaced[]; requirements?: string; termId?: number | null };
 type Db = WorkspaceQueries;
 
 function slot(day: number, period: number, resource: number) {
@@ -38,15 +38,51 @@ function groupIdsFor(row: Assignment) {
   return row.sharedGroupId === undefined ? [row.classGroupId] : [row.classGroupId, row.sharedGroupId];
 }
 
-async function loadState(db: Db, targets: number[]) {
+async function loadState(db: Db, targets: number[], requestedTermId?: number | null) {
   const allGroups = await db.classGroup.findMany({ include: { subjectRequirements: true } });
   const groups = allGroups.filter(group => targets.includes(group.id));
-  const subjects = await db.subject.findMany({ orderBy: { id: "asc" }, include: { teacherSubjects: true, eligibleYears: true } });
+  const rawSubjects = await db.subject.findMany({ orderBy: { id: "asc" }, include: { teacherSubjects: true, eligibleYears: true } });
+  let subjects = rawSubjects;
+  const hasTermSupport = Boolean(db.academicTerm);
+  let termId: number | null = requestedTermId === undefined ? null : requestedTermId;
+  if (requestedTermId === undefined && db.academicTerm) {
+    try {
+      const activeTerm = await db.academicTerm.findFirst({ where: { isActive: true }, select: { id: true } });
+      termId = activeTerm?.id ?? null;
+    } catch {
+      termId = null;
+    }
+  }
+  if (termId !== null && db.subjectOffering) {
+    const termOfferings = await db.subjectOffering.findMany({ where: { termId } });
+    if (termOfferings.length > 0) {
+      const bySubject = new Map<number, typeof termOfferings>();
+      for (const off of termOfferings) {
+        const list = bySubject.get(off.subjectId) ?? [];
+        list.push(off);
+        bySubject.set(off.subjectId, list);
+      }
+      subjects = rawSubjects
+        .filter(s => bySubject.has(s.id))
+        .map(s => {
+          const offs = bySubject.get(s.id)!;
+          const overrideType = offs.every(o => o.subjectType === "INTERNSHIP") ? "INTERNSHIP" : s.subjectType;
+          const overridePeriods = offs[0]?.periodsPerWeek ?? s.periodsPerWeek;
+          return {
+            ...s,
+            subjectType: overrideType,
+            periodsPerWeek: overridePeriods,
+            eligibleYears: offs.map(o => ({ id: o.id, workspaceId: o.workspaceId, subjectId: s.id, year: o.year })),
+          };
+        });
+    }
+  }
+  const termWhere = hasTermSupport ? { termId } : {};
   const rooms = await db.room.findMany({ orderBy: { id: "asc" } });
   const periods = await db.period.findMany({ orderBy: { periodNo: "asc" } });
   const teachers = await db.teacher.findMany({ include: { teacherBusy: true } });
-  const locks = await db.lockedSlot.findMany({ where: { classGroupId: { in: targets } } });
-  const existing = await db.schedule.findMany({ include: { groups: true } });
+  const locks = await db.lockedSlot.findMany({ where: { ...termWhere, classGroupId: { in: targets } } });
+  const existing = await db.schedule.findMany({ where: termWhere, include: { groups: true } });
   const groupById = new Map(groups.map((group) => [group.id, group]));
   const periodById = new Map(periods.map((period) => [period.id, period]));
   const teacherById = new Map(teachers.map((teacher) => [teacher.id, teacher]));
@@ -108,8 +144,9 @@ async function loadState(db: Db, targets: number[]) {
     .map(subject => `${group.id}:${subject.id}`)).sort();
 
   return {
+    termId, hasTermSupport,
     groups, subjects, rooms, periods, subjectById, replaceIds, retained,
-    requirements, signature: JSON.stringify([requirementSignature(requirements), eligibility,
+    requirements, signature: JSON.stringify([termId, requirementSignature(requirements), eligibility,
       groups.map(group => [group.id, group.closedWeekdays ?? 0, group.internshipMode ?? null]).sort(([a], [b]) => Number(a) - Number(b)),
       subjects.filter(subject => subject.subjectType === "INTERNSHIP").map(subject => subject.id)]),
     eligible: (groupId: number, subject: typeof subjects[number]) => isSubjectEligible(subject, groupById.get(groupId)?.year),
@@ -126,9 +163,9 @@ function shuffle<T>(items: readonly T[], random: () => number) {
   return copy;
 }
 
-async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: number): Promise<Plan<AssignmentMap>> {
+async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: number, termId?: number | null): Promise<Plan<AssignmentMap>> {
   const random = seed === undefined ? Math.random : generationRandom(seed);
-  const state = await loadState(db, groupIds);
+  const state = await loadState(db, groupIds, termId);
   if (state.groups.length !== groupIds.length) throw new Error("ไม่พบกลุ่มเรียนที่ต้องการจัดตาราง");
   const plan = new Map<number, Assignment[]>(groupIds.map((id) => [id, []]));
   const unplaced: Unplaced[] = [];
@@ -297,27 +334,31 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
       if (!paired || !subject.isCommon) scheduleSubject([id], subject);
     }
   }
-  return Object.assign(plan, { unplaced, requirements: state.signature });
+  return Object.assign(plan, { unplaced, requirements: state.signature, termId: state.termId });
 }
 
-export async function generateSchedule(classGroupId: number, db: Db = prisma, seed?: number) {
-  const plan = await generate([classGroupId], [], db, seed);
-  return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced, requirements: plan.requirements });
+export async function generateSchedule(classGroupId: number, db: Db = prisma, seed?: number, termId?: number | null) {
+  const plan = await generate([classGroupId], [], db, seed, termId);
+  return Object.assign(plan.get(classGroupId)!, { unplaced: plan.unplaced, requirements: plan.requirements, termId: plan.termId });
 }
 
-export async function generateSchedulePaired(pairs: number[][], db: Db = prisma, seed?: number) {
+export async function generateSchedulePaired(pairs: number[][], db: Db = prisma, seed?: number, termId?: number | null) {
   const groupIds = pairs.flat();
   if (pairs.some((pair) => pair.length !== 2) || new Set(groupIds).size !== groupIds.length) {
     throw new Error("แต่ละคู่ต้องมีสองกลุ่มและกลุ่มต้องไม่ซ้ำกัน");
   }
-  return generate(groupIds, pairs, db, seed);
+  return generate(groupIds, pairs, db, seed, termId);
 }
 
-export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>, db = prisma) {
-  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), { unplaced: assignments.unplaced, requirements: assignments.requirements }), db);
+export async function saveSchedule(classGroupId: number, assignments: PendingPlan<Assignment[]>, db = prisma, termId?: number | null) {
+  await saveAllSchedules(Object.assign(new Map([[classGroupId, assignments]]), {
+    unplaced: assignments.unplaced,
+    requirements: assignments.requirements,
+    termId: termId !== undefined ? termId : assignments.termId,
+  }), db);
 }
 
-export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = prisma) {
+export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = prisma, termId?: number | null) {
   if (plan.unplaced?.length) {
     const details = plan.unplaced.map((item) =>
       `${item.subjectName} (กลุ่ม ${item.groupIds.join(", ")}): ขาด ${item.missingPeriods} คาบ — ${item.reason}`);
@@ -342,8 +383,9 @@ export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = pr
     }
   }
 
+  const targetTermId = termId !== undefined ? termId : plan.termId;
   await db.$transaction(async (tx) => {
-    const state = await loadState(tx, targets);
+    const state = await loadState(tx, targets, targetTermId);
     if (plan.requirements !== undefined && state.signature !== plan.requirements) {
       throw new Error("Schedule requirements changed");
     }
@@ -366,15 +408,17 @@ export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = pr
     if (state.replaceIds.length) {
       await tx.schedule.deleteMany({ where: { id: { in: state.replaceIds } } });
     }
-    const ordinary: Omit<Assignment, "sharedGroupId" | "pairedMode">[] = [];
+    const termField = state.hasTermSupport ? { termId: state.termId } : {};
+    const ordinary: Array<Omit<Assignment, "sharedGroupId" | "pairedMode"> & { termId?: number | null }> = [];
     for (const { sharedGroupId, pairedMode, ...data } of assignments) {
       if (sharedGroupId === undefined) {
-        ordinary.push(data);
+        ordinary.push({ ...data, ...termField });
         continue;
       }
-      const row = await tx.schedule.create({ data, select: { id: true } });
-      // The migration's trigger already links the primary group.
+      const row = await tx.schedule.create({ data: { ...data, ...termField }, select: { id: true } });
+      // The migration's trigger already links the primary group with NEW.termId.
       await tx.scheduleGroup.create({ data: {
+        ...termField,
         scheduleId: row.id, classGroupId: sharedGroupId, dayOfWeek: data.dayOfWeek, periodId: data.periodId,
       } });
     }

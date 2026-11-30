@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import { workspaceFetch } from "@/lib/workspace-fetch";
 
 type SidebarRole = "LEGACY_ADMIN" | "OWNER" | "EDITOR" | "VIEWER" | "TEACHER" | null;
 type NavItem = { href: string; icon: string; label: string };
 type NavGroup = { title: string; items: NavItem[] };
+type TermOption = { id: number; academicYear: number; termNo: number; label: string; isActive: boolean };
 
 const ROLE_META: Record<Exclude<SidebarRole, null>, { label: string; badgeClass: string }> = {
   LEGACY_ADMIN: { label: "ผู้ดูแลระบบ", badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200" },
@@ -21,8 +23,41 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
+  const [terms, setTerms] = useState<TermOption[]>([]);
+  const [switchingTerm, setSwitchingTerm] = useState(false);
 
   const isManager = role === "LEGACY_ADMIN" || role === "OWNER" || role === "EDITOR";
+
+  useEffect(() => {
+    if (!isManager) return;
+    let active = true;
+    workspaceFetch("/api/terms")
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!active || !data || !Array.isArray(data.terms)) return;
+        setTerms(data.terms);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isManager, pathname]);
+
+  async function switchActiveTerm(termId: number) {
+    if (switchingTerm) return;
+    setSwitchingTerm(true);
+    try {
+      const res = await workspaceFetch("/api/terms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "activate", termId }),
+      });
+      if (res.ok) {
+        window.location.reload();
+        return;
+      }
+    } finally {
+      setSwitchingTerm(false);
+    }
+  }
   const publishedLink: NavItem = {
     href: "/published-timetable",
     icon: "📅",
@@ -150,6 +185,29 @@ export default function Sidebar({ workspaceName, role }: { workspaceName: string
             เปลี่ยนชุดงาน
           </Link>
         </div>
+        {isManager && terms.length > 0 && (
+          <div className="mt-2.5 border-t border-slate-200/80 pt-2">
+            <label className="block text-[11px] font-medium text-slate-500">
+              ภาคเรียนที่กำลังจัดตาราง
+              <select
+                aria-label="ภาคเรียนที่กำลังจัดตาราง"
+                disabled={switchingTerm}
+                value={terms.find(t => t.isActive)?.id ?? ""}
+                onChange={e => {
+                  const id = Number(e.target.value);
+                  if (id > 0) void switchActiveTerm(id);
+                }}
+                className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-indigo-400 focus:outline-none"
+              >
+                {terms.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
       </div>
 
       {/* เมนูนำทาง */}

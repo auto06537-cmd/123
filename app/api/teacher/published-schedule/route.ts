@@ -13,12 +13,19 @@ function reply(body: object, status = 200) {
 export async function GET(req: NextRequest) {
   let rawTeacherId: string | null = null;
   let parsedTeacherId: number | undefined;
+  let rawTermId: string | null = null;
+  let parsedTermId: number | undefined;
   if (req.url) {
     const { searchParams } = new URL(req.url);
     rawTeacherId = searchParams.get("teacherId");
     if (rawTeacherId !== null) {
       const parsed = positiveInt(rawTeacherId);
       if (parsed) parsedTeacherId = parsed;
+    }
+    rawTermId = searchParams.get("termId");
+    if (rawTermId !== null) {
+      const parsed = positiveInt(rawTermId);
+      if (parsed) parsedTermId = parsed;
     }
   }
 
@@ -28,12 +35,15 @@ export async function GET(req: NextRequest) {
   if (rawTeacherId !== null && !parsedTeacherId) {
     return reply({ error: "รหัสครูไม่ถูกต้อง" }, 400);
   }
+  if (rawTermId !== null && !parsedTermId) {
+    return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
+  }
   if (authz.teacherId === null) {
     return reply({ error: "ไม่พบบัญชีครูที่ผูกไว้ในชุดงานนี้" }, 403);
   }
 
   try {
-    const result = await getTeacherPublishedTimetable(prisma, authz.workspaceId, authz.teacherId);
+    const result = await getTeacherPublishedTimetable(prisma, authz.workspaceId, authz.teacherId, { termId: parsedTermId });
     return reply({ workspaceId: authz.workspaceId, ...result }, 200);
   } catch {
     return reply({ error: "ไม่สามารถอ่านตารางสอนที่เผยแพร่ได้ในขณะนี้" }, 503);

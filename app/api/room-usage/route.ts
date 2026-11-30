@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -8,10 +9,17 @@ export async function GET(req: NextRequest) {
   if (!authz.ok) return authz.error;
   const { prisma } = authz;
 
+  const { searchParams } = new URL(req.url);
+  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
+
   const rooms = await prisma.room.findMany({ orderBy: { name: "asc" } });
   const periods = await prisma.period.findMany({ where: { isLunch: false }, orderBy: { periodNo: "asc" } });
 
   const schedules = await prisma.schedule.findMany({
+    where: { termId: termScope.termId },
     include: { subject: true, classGroup: true, period: true },
   });
 

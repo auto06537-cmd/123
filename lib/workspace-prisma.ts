@@ -5,6 +5,7 @@ export const LEGACY_WORKSPACE_ID = 1;
 const scopedModels = new Set([
   "Subject", "Room", "ClassGroup", "Period", "Teacher", "TeacherSubject",
   "TeacherBusy", "Schedule", "ScheduleGroup", "LockedSlot", "ClassGroupSubject", "SubjectYear",
+  "AcademicTerm", "SubjectOffering", "TermPublication",
 ]);
 const whereOperations = new Set([
   "findMany", "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow",
@@ -50,4 +51,5 @@ export const prisma = workspacePrisma(LEGACY_WORKSPACE_ID);
 
 export type WorkspaceQueries = Pick<ReturnType<typeof workspacePrisma>,
   "subject" | "room" | "classGroup" | "period" | "teacher" | "teacherSubject" |
-  "teacherBusy" | "schedule" | "scheduleGroup" | "lockedSlot" | "classGroupSubject" | "subjectYear">;
+  "teacherBusy" | "schedule" | "scheduleGroup" | "lockedSlot" | "classGroupSubject" | "subjectYear" |
+  "academicTerm" | "subjectOffering" | "termPublication">;

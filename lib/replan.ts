@@ -141,11 +141,11 @@ type LoadedWorkspaceState = {
   activePublishedVersionId: number | null;
 };
 
-async function loadWorkspaceState(tx: TxClient, workspaceId: number): Promise<LoadedWorkspaceState> {
+async function loadWorkspaceState(tx: TxClient, workspaceId: number, termId: number | null): Promise<LoadedWorkspaceState> {
   const [schedulesRaw, groups, periods, rooms, teachers, teacherBusy, lockedSlots, subjects, groupReqs, activePub] =
     await Promise.all([
       tx.schedule.findMany({
-        where: { workspaceId },
+        where: { workspaceId, termId },
         include: { groups: { orderBy: { classGroupId: "asc" } } },
         orderBy: { id: "asc" },
       }),
@@ -183,7 +183,7 @@ async function loadWorkspaceState(tx: TxClient, workspaceId: number): Promise<Lo
         select: { teacherId: true, dayOfWeek: true, periodId: true },
       }),
       tx.lockedSlot.findMany({
-        where: { workspaceId },
+        where: { workspaceId, termId },
         orderBy: [{ classGroupId: "asc" }, { dayOfWeek: "asc" }, { periodId: "asc" }],
         select: { classGroupId: true, dayOfWeek: true, periodId: true, label: true },
       }),
@@ -892,7 +892,14 @@ export async function previewScheduleMove(
   },
 ) {
   return root.$transaction(async tx => {
-    const state = await loadWorkspaceState(tx, workspaceId);
+    const targetSchedule = await tx.schedule.findFirst({
+      where: { workspaceId, id: params.scheduleId },
+      select: { termId: true },
+    });
+    if (!targetSchedule) {
+      throw new ReplanError(404, "SCHEDULE_NOT_FOUND", "ไม่พบคาบเรียนที่ต้องการย้ายในชุดงานนี้");
+    }
+    const state = await loadWorkspaceState(tx, workspaceId, targetSchedule.termId ?? null);
     const source = state.scheduleById.get(params.scheduleId);
     if (!source) {
       throw new ReplanError(404, "SCHEDULE_NOT_FOUND", "ไม่พบคาบเรียนที่ต้องการย้ายในชุดงานนี้");
@@ -1066,8 +1073,16 @@ export async function confirmScheduleReplan(
           }
         }
 
-        // 2. Load fresh state & check stale stateHash
-        const state = await loadWorkspaceState(tx, workspaceId);
+        // 2. Determine target term from the primary schedule & load term-scoped fresh state
+        const primaryScheduleRow = await tx.schedule.findFirst({
+          where: { workspaceId, id: normalizedMoves[0].scheduleId },
+          select: { termId: true },
+        });
+        if (!primaryScheduleRow) {
+          throw new ReplanError(404, "SCHEDULE_NOT_FOUND", "ไม่พบคาบเรียนที่ต้องการย้ายในชุดงานนี้");
+        }
+        const targetTermId = primaryScheduleRow.termId ?? null;
+        const state = await loadWorkspaceState(tx, workspaceId, targetTermId);
         if (state.stateHash !== params.expectedStateHash) {
           throw new ReplanError(
             409,
@@ -1125,7 +1140,7 @@ export async function confirmScheduleReplan(
         }
 
         // 6. Compute new stateHash and record Phase 6 draft ScheduleVersion + AuditEvent in the same transaction
-        const updatedState = await loadWorkspaceState(tx, workspaceId);
+        const updatedState = await loadWorkspaceState(tx, workspaceId, targetTermId);
         const primaryMove = affectedSchedules[0];
         const defaultSummary =
           affectedSchedules.length === 1
@@ -1134,6 +1149,7 @@ export async function confirmScheduleReplan(
 
         const draftResult = await createDraftVersionInTx(tx, workspaceId, actor, {
           changeSummary: params.changeSummary?.trim() || defaultSummary,
+          termId: targetTermId,
           auditExtra: {
             kind: "SCHEDULE_REPLAN",
             idempotencyKey: idempotencyKey ?? null,

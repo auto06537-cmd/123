@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "../../data";
 
 export const dynamic = "force-dynamic";
@@ -16,15 +17,21 @@ export async function GET(req: NextRequest) {
   const classGroupId = positiveInt(rawGroup);
   if (rawGroup !== null && !classGroupId) return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
 
+  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
+
   const { prisma } = scope;
+  const termScope = await resolveWorkspaceTermId(prisma, scope.workspaceId, parsedTerm);
+  if (!termScope.ok) return reply({ error: termScope.error }, 400);
+
   try {
     if (classGroupId) {
       const schedules = await prisma.schedule.findMany({
-        where: scheduleForGroup(classGroupId),
+        where: { termId: termScope.termId, ...scheduleForGroup(classGroupId) },
         include: { ...scheduleInclude, teacher: { select: { name: true } } },
         orderBy: scheduleOrder,
       });
-      return reply({ schedules });
+      return reply({ schedules, termId: termScope.termId });
     }
 
     const [groups, periods, rooms] = await Promise.all([

@@ -22,6 +22,7 @@ const migrations = [
   "20261129_group_calendar_rules",
   "20261130_email_password_registration",
   "20261201_phase6_publication",
+  "20261202_academic_terms_and_offerings",
 ];
 
 function applyMigration(db, name) {
@@ -164,11 +165,13 @@ async function setupHarness(t) {
     "@/app/api/schedules/data": schedData,
   });
 
+  const termScope = transpile("lib/term-scope.ts", {});
   const teacherScheduleRoute = transpile("app/api/teacher-schedule/route.ts", {
     "next/server": nextServer,
     "@/lib/authorization": authzExports,
     "@/lib/auth": auth,
     "@/lib/workspace-session": wsExports,
+    "@/lib/term-scope": termScope,
     "../schedules/data": schedData,
   });
 

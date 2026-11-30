@@ -1,6 +1,7 @@
 import { noClassroomTimetable } from "@/lib/school-calendar";
 import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSchedule, saveSchedule } from "@/lib/scheduler";
 import { isObject, positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "../schedules/data";
@@ -21,6 +22,15 @@ export async function POST(req: NextRequest) {
   }
   const seed = supplied ?? newGenerationSeed();
 
+  const parsedTerm = parseOptionalTermId(isObject(body) ? body.termId : undefined);
+  if (parsedTerm === "INVALID") {
+    return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  }
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) {
+    return NextResponse.json({ error: termScope.error }, { status: 400 });
+  }
+
   const group = await prisma.classGroup.findUnique({ where: { id } });
   if (!group) return NextResponse.json({ error: "ไม่พบกลุ่มเรียน" }, { status: 404 });
 
@@ -29,15 +39,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const assignments = await generateSchedule(id, prisma, seed);
+    const assignments = await generateSchedule(id, prisma, seed, termScope.termId);
     if (assignments.unplaced.length) {
       return NextResponse.json({ error: "จัดตารางไม่ครบ", seed, unplaced: assignments.unplaced }, { status: 422 });
     }
-    await saveSchedule(id, assignments, prisma);
+    await saveSchedule(id, assignments, prisma, termScope.termId);
     const schedules = await prisma.schedule.findMany({
-      where: scheduleForGroup(id), include: scheduleInclude, orderBy: scheduleOrder,
+      where: { termId: termScope.termId, ...scheduleForGroup(id) },
+      include: scheduleInclude,
+      orderBy: scheduleOrder,
     });
-    return NextResponse.json({ ok: true, seed, count: schedules.length, schedules });
+    return NextResponse.json({ ok: true, seed, termId: termScope.termId, count: schedules.length, schedules });
   } catch (error) {
     console.error("Generate error:", error);
     return NextResponse.json({ error: "จัดตารางไม่สำเร็จ", seed }, { status: 500 });

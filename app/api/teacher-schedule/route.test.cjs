@@ -14,7 +14,7 @@ test("teacher schedule validates IDs and counts a shared lesson once", async () 
   let queries = 0;
   const shared = { id: 1, dayOfWeek: 1, groups: [{ classGroup: { name: "A" } }, { classGroup: { name: "B" } }] };
   const bindings = {
-    ...helpers, URL, denyUnlessAdmin: async () => null,
+    ...helpers, ...require("../../../lib/term-scope.ts"), URL, denyUnlessAdmin: async () => null,
     NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) },
     prisma: { schedule: { findMany: async (args) => {
       queries++;

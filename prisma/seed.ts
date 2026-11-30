@@ -81,16 +81,16 @@ async function main() {
 
   if (period7 && period8) {
     for (const group of allGroups) {
-      await prisma.lockedSlot.upsert({
-        where: { dayOfWeek_classGroupId_periodId: { dayOfWeek: 4, classGroupId: group.id, periodId: period7.id } },
-        update: {},
-        create: { dayOfWeek: 4, classGroupId: group.id, periodId: period7.id, label: "กิจกรรมหน้าเสาธง" },
-      });
-      await prisma.lockedSlot.upsert({
-        where: { dayOfWeek_classGroupId_periodId: { dayOfWeek: 4, classGroupId: group.id, periodId: period8.id } },
-        update: {},
-        create: { dayOfWeek: 4, classGroupId: group.id, periodId: period8.id, label: "กิจกรรมหน้าเสาธง" },
-      });
+      for (const p of [period7, period8]) {
+        const exists = await prisma.lockedSlot.findFirst({
+          where: { dayOfWeek: 4, classGroupId: group.id, periodId: p.id, termId: null },
+        });
+        if (!exists) {
+          await prisma.lockedSlot.create({
+            data: { dayOfWeek: 4, classGroupId: group.id, periodId: p.id, termId: null, label: "กิจกรรมหน้าเสาธง" },
+          });
+        }
+      }
     }
   }
 

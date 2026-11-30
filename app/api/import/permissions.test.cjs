@@ -22,6 +22,7 @@ const migrations = [
   "20261129_group_calendar_rules",
   "20261130_email_password_registration",
   "20261201_phase6_publication",
+  "20261202_academic_terms_and_offerings",
 ];
 
 function applyMigration(db, name) {
@@ -149,6 +150,8 @@ async function setupHarness(t) {
   const groupReqs = transpile("lib/group-subject-requirements.ts", {});
   const schoolCal = transpile("lib/school-calendar.ts", {});
   const seedLib = transpile("lib/schedule-seed.ts", {});
+  const periodTime = transpile("lib/period-time.ts", {});
+  const termScope = transpile("lib/term-scope.ts", {});
   const importContract = transpile("lib/excel-import-contract.ts", {});
   const importData = transpile("lib/excel-import-data.ts", {
     "./excel-import-contract": importContract,
@@ -191,6 +194,8 @@ async function setupHarness(t) {
     "@/lib/request-json": reqJson,
     "@/lib/school-calendar": schoolCal,
     "@/lib/schedule-seed": seedLib,
+    "@/lib/period-time": periodTime,
+    "@/lib/term-scope": termScope,
     "@/lib/scheduler": scheduler,
     "../schedules/data": schedData,
     "./data": schedData,

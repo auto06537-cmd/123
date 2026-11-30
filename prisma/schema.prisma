@@ -23,6 +23,7 @@ model Subject {
   subjectType String @default("REGULAR")
   groupRequirements ClassGroupSubject[]
   eligibleYears SubjectYear[]
+  offerings     SubjectOffering[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, code])
@@ -131,6 +132,8 @@ model TeacherBusy {
 model Schedule {
   workspaceId Int @default(1)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  termId       Int?
+  term         AcademicTerm? @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Restrict)
   id           Int        @id @default(autoincrement())
   dayOfWeek    Int
   isLocked     Boolean    @default(false)
@@ -149,15 +152,18 @@ model Schedule {
   groups       ScheduleGroup[]
 
   @@unique([workspaceId, id, dayOfWeek, periodId])
-  @@unique([dayOfWeek, roomId, periodId])
-  @@unique([dayOfWeek, classGroupId, periodId])
+  @@unique([dayOfWeek, roomId, periodId, termId])
+  @@unique([dayOfWeek, classGroupId, periodId, termId])
 
   @@index([workspaceId])
+  @@index([workspaceId, termId])
 }
 
 model ScheduleGroup {
   workspaceId Int @default(1)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  termId       Int?
+  term         AcademicTerm? @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Restrict)
   scheduleId   Int
   classGroupId Int
   dayOfWeek    Int
@@ -166,14 +172,17 @@ model ScheduleGroup {
   classGroup   ClassGroup @relation(fields: [workspaceId, classGroupId], references: [workspaceId, id], onDelete: Restrict)
 
   @@id([scheduleId, classGroupId])
-  @@unique([dayOfWeek, classGroupId, periodId])
+  @@unique([dayOfWeek, classGroupId, periodId, termId])
 
   @@index([workspaceId])
+  @@index([workspaceId, termId])
 }
 
 model LockedSlot {
   workspaceId Int @default(1)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  termId       Int?
+  term         AcademicTerm? @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Restrict)
   id           Int        @id @default(autoincrement())
   dayOfWeek    Int
   label        String
@@ -184,9 +193,10 @@ model LockedSlot {
   subject      Subject?   @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Restrict)
   period       Period     @relation(fields: [workspaceId, periodId], references: [workspaceId, id], onDelete: Restrict)
 
-  @@unique([dayOfWeek, classGroupId, periodId])
+  @@unique([dayOfWeek, classGroupId, periodId, termId])
 
   @@index([workspaceId])
+  @@index([workspaceId, termId])
 }
 
 model Admin {
@@ -248,6 +258,9 @@ model Workspace {
   invitations WorkspaceInvitation[]
   userSessions UserSession[]
   teacherAccounts TeacherAccount[]
+  academicTerms AcademicTerm[]
+  subjectOfferings SubjectOffering[]
+  termPublications TermPublication[]
   subjects Subject[]
   rooms Room[]
   classGroups ClassGroup[]
@@ -370,6 +383,7 @@ model PendingRegistration {
 model ScheduleVersion {
   id                    Int       @id @default(autoincrement())
   workspaceId           Int
+  termId                Int?
   versionNo             Int
   createdByUserId       Int?
   createdByAdminId      Int?
@@ -384,6 +398,7 @@ model ScheduleVersion {
   changeSummary         String?
 
   workspace         Workspace                   @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  term              AcademicTerm?               @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Restrict)
   createdByUser     UserAccount?                @relation("VersionCreatorUser", fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdByAdmin    Admin?                      @relation("VersionCreatorAdmin", fields: [createdByAdminId], references: [id], onDelete: SetNull)
   publishedByUser   UserAccount?                @relation("VersionPublisherUser", fields: [publishedByUserId], references: [id], onDelete: SetNull)
@@ -394,6 +409,7 @@ model ScheduleVersion {
   restoredVersions  ScheduleVersion[]           @relation("VersionRestore")
   entries           ScheduleVersionEntry[]
   activePublication WorkspacePublication?       @relation("ActivePublication")
+  termPublications  TermPublication[]           @relation("TermActivePublication")
   auditAsSource     AuditEvent[]                @relation("AuditSourceVersion")
   auditAsTarget     AuditEvent[]                @relation("AuditTargetVersion")
 
@@ -481,4 +497,60 @@ model AuditEvent {
   targetVersion ScheduleVersion? @relation("AuditTargetVersion", fields: [workspaceId, targetVersionId], references: [workspaceId, id], onDelete: Restrict)
 
   @@index([workspaceId, createdAt])
+}
+
+// ภาคเรียนภายใต้ชุดงานเดียวกัน (1 ชุดงานมีหลายภาคเรียน เช่น 1/2569, 2/2569)
+model AcademicTerm {
+  id           Int      @id @default(autoincrement())
+  workspaceId  Int
+  academicYear Int
+  termNo       Int
+  label        String
+  isActive     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  offerings        SubjectOffering[]
+  schedules        Schedule[]
+  scheduleGroups   ScheduleGroup[]
+  lockedSlots      LockedSlot[]
+  scheduleVersions ScheduleVersion[]
+  termPublication  TermPublication?
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, academicYear, termNo])
+  @@index([workspaceId, isActive])
+}
+
+// การเปิดสอนรายวิชาตามชั้นปีและภาคเรียน (ใช้ Subject กลางร่วมกันทั้งชุดงาน)
+model SubjectOffering {
+  id             Int     @id @default(autoincrement())
+  workspaceId    Int
+  termId         Int
+  subjectId      Int
+  year           Int
+  subjectType    String?
+  periodsPerWeek Int?
+
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  term      AcademicTerm @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Cascade)
+  subject   Subject      @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, termId, subjectId, year])
+  @@index([workspaceId, termId, year])
+}
+
+// ฉบับเผยแพร่ปัจจุบันของแต่ละภาคเรียนในชุดงาน (แยกเทอม 1 กับเทอม 2 ออกจากกัน)
+model TermPublication {
+  workspaceId Int
+  termId      Int
+  versionId   Int
+  updatedAt   DateTime @default(now())
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  term      AcademicTerm    @relation(fields: [workspaceId, termId], references: [workspaceId, id], onDelete: Cascade)
+  version   ScheduleVersion @relation("TermActivePublication", fields: [workspaceId, versionId], references: [workspaceId, id], onDelete: Restrict)
+
+  @@id([workspaceId, termId])
+  @@unique([workspaceId, versionId])
 }

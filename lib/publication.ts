@@ -58,9 +58,13 @@ export type SnapshotEntryInput = {
   }>;
 };
 
-export async function loadCurrentDraftEntries(tx: TxClient, workspaceId: number): Promise<SnapshotEntryInput[]> {
+export async function loadCurrentDraftEntries(
+  tx: TxClient,
+  workspaceId: number,
+  termId?: number | null,
+): Promise<SnapshotEntryInput[]> {
   const schedules = await tx.schedule.findMany({
-    where: { workspaceId },
+    where: termId === undefined ? { workspaceId } : { workspaceId, termId },
     include: {
       classGroup: true,
       subject: true,
@@ -197,8 +201,9 @@ export async function validateVersionEntriesAgainstCurrentRules(
   tx: TxClient,
   workspaceId: number,
   entries: ValidatableVersionEntry[],
+  termId?: number | null,
 ): Promise<PublicationValidationResult> {
-  const [teachers, rooms, subjects, periods, classGroups, lockedSlots] = await Promise.all([
+  const [teachers, rooms, rawSubjects, periods, classGroups, lockedSlots] = await Promise.all([
     tx.teacher.findMany({ where: { workspaceId }, select: { id: true, code: true, name: true } }),
     tx.room.findMany({ where: { workspaceId }, select: { id: true, name: true } }),
     tx.subject.findMany({ where: { workspaceId }, include: { eligibleYears: true } }),
@@ -208,8 +213,38 @@ export async function validateVersionEntriesAgainstCurrentRules(
       orderBy: [{ year: "asc" }, { name: "asc" }, { id: "asc" }],
       include: { subjectRequirements: true },
     }),
-    tx.lockedSlot.findMany({ where: { workspaceId } }),
+    tx.lockedSlot.findMany({ where: termId === undefined ? { workspaceId } : { workspaceId, termId } }),
   ]);
+
+  let subjects = rawSubjects;
+  if (termId !== undefined && termId !== null) {
+    try {
+      const termOfferings = await tx.subjectOffering.findMany({ where: { workspaceId, termId } });
+      if (termOfferings.length > 0) {
+        const bySubject = new Map<number, typeof termOfferings>();
+        for (const off of termOfferings) {
+          const list = bySubject.get(off.subjectId) ?? [];
+          list.push(off);
+          bySubject.set(off.subjectId, list);
+        }
+        subjects = rawSubjects
+          .filter(s => bySubject.has(s.id))
+          .map(s => {
+            const offs = bySubject.get(s.id)!;
+            const overrideType = offs.every(o => o.subjectType === "INTERNSHIP") ? "INTERNSHIP" : s.subjectType;
+            const overridePeriods = offs[0]?.periodsPerWeek ?? s.periodsPerWeek;
+            return {
+              ...s,
+              subjectType: overrideType,
+              periodsPerWeek: overridePeriods,
+              eligibleYears: offs.map(o => ({ id: o.id, workspaceId: o.workspaceId, subjectId: s.id, year: o.year })),
+            };
+          });
+      }
+    } catch {
+      subjects = rawSubjects;
+    }
+  }
 
   const teacherMap = new Map(teachers.map(t => [t.id, t]));
   const roomMap = new Map(rooms.map(r => [r.id, r]));
@@ -570,17 +605,41 @@ export async function createDraftVersionInTx(
   tx: TxClient,
   workspaceId: number,
   actor: PublicationActor,
-  options: { changeSummary?: string | null; auditExtra?: Record<string, unknown> } = {},
+  options: { changeSummary?: string | null; termId?: number | null; auditExtra?: Record<string, unknown> } = {},
 ) {
   const changeSummary = options.changeSummary?.trim() ? options.changeSummary.trim().slice(0, 200) : null;
-  const entries = await loadCurrentDraftEntries(tx, workspaceId);
-  const contentHash = computeDraftFingerprint(entries);
-  const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries);
 
   const activePub = await tx.workspacePublication.findUnique({
     where: { workspaceId },
     select: { versionId: true },
   });
+  let resolvedTermId: number | null = null;
+  if (options.termId !== undefined) {
+    if (options.termId !== null) {
+      const explicitTerm = await tx.academicTerm.findFirst({
+        where: { id: options.termId, workspaceId },
+        select: { id: true },
+      });
+      if (!explicitTerm) {
+        throw new PublicationError(400, "INVALID_TERM", "ไม่พบภาคเรียนที่ระบุในชุดงานนี้");
+      }
+      resolvedTermId = explicitTerm.id;
+    }
+  } else {
+    try {
+      const activeTerm = await tx.academicTerm.findFirst({
+        where: { workspaceId, isActive: true },
+        select: { id: true },
+      });
+      resolvedTermId = activeTerm?.id ?? null;
+    } catch {
+      resolvedTermId = null;
+    }
+  }
+
+  const entries = await loadCurrentDraftEntries(tx, workspaceId, resolvedTermId);
+  const contentHash = computeDraftFingerprint(entries);
+  const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, entries, resolvedTermId);
   const versionNo = await nextVersionNo(tx, workspaceId);
 
   const validationSummary = {
@@ -597,6 +656,7 @@ export async function createDraftVersionInTx(
   const created = await tx.scheduleVersion.create({
     data: {
       workspaceId,
+      termId: resolvedTermId,
       versionNo,
       ...actorFields(actor, "createdBy"),
       basedOnVersionId: activePub?.versionId ?? null,
@@ -607,6 +667,7 @@ export async function createDraftVersionInTx(
     select: {
       id: true,
       workspaceId: true,
+      termId: true,
       versionNo: true,
       createdAt: true,
       publishedAt: true,
@@ -654,7 +715,7 @@ export async function createDraftVersion(
   root: PrismaClient,
   workspaceId: number,
   actor: PublicationActor,
-  options: { changeSummary?: string | null } = {},
+  options: { changeSummary?: string | null; termId?: number | null } = {},
 ) {
   return root.$transaction(async tx => {
     const { version, validation } = await createDraftVersionInTx(tx, workspaceId, actor, options);
@@ -714,7 +775,7 @@ export async function publishDraftVersion(
       // Re-validate the exact draft entries being published inside the same transaction
       // against current workspace master data, calendar/internship rules, and subject requirements.
       if (draft.restoredFromVersionId === null) {
-        const liveEntries = await loadCurrentDraftEntries(tx, workspaceId);
+        const liveEntries = await loadCurrentDraftEntries(tx, workspaceId, draft.termId);
         const liveHash = computeDraftFingerprint(liveEntries);
         if (liveHash !== draft.contentHash) {
           throw new PublicationError(
@@ -725,7 +786,7 @@ export async function publishDraftVersion(
         }
       }
 
-      const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, draft.entries);
+      const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, draft.entries, draft.termId);
       if (!validation.publicationReadiness.ready) {
         throw new PublicationError(
           422,
@@ -768,6 +829,14 @@ export async function publishDraftVersion(
         if (moved.count !== 1) {
           throw new PublicationError(409, "CONCURRENT_PUBLISH", "มีคำขอเผยแพร่อื่นเปลี่ยนฉบับใช้งานไปแล้ว กรุณาโหลดข้อมูลใหม่");
         }
+      }
+
+      if (draft.termId !== null) {
+        await tx.termPublication.upsert({
+          where: { workspaceId_termId: { workspaceId, termId: draft.termId } },
+          create: { workspaceId, termId: draft.termId, versionId: draft.id, updatedAt: now },
+          update: { versionId: draft.id, updatedAt: now },
+        });
       }
 
       await tx.auditEvent.create({
@@ -833,7 +902,7 @@ export async function rollbackToVersionAsDraft(
     });
     const versionNo = await nextVersionNo(tx, workspaceId);
 
-    const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, source.entries);
+    const validation = await validateVersionEntriesAgainstCurrentRules(tx, workspaceId, source.entries, source.termId);
     const validationSummary = {
       valid: validation.valid,
       complete: validation.complete,
@@ -848,6 +917,7 @@ export async function rollbackToVersionAsDraft(
     const created = await tx.scheduleVersion.create({
       data: {
         workspaceId,
+        termId: source.termId,
         versionNo,
         ...actorFields(actor, "createdBy"),
         basedOnVersionId: activePub?.versionId ?? null,
@@ -906,22 +976,39 @@ export async function rollbackToVersionAsDraft(
 export async function getPublishedTimetable(
   root: PrismaClient,
   workspaceId: number,
-  options: { classGroupId?: number; teacherId?: number } = {},
+  options: { classGroupId?: number; teacherId?: number; termId?: number } = {},
 ) {
-  const pub = await root.workspacePublication.findUnique({
-    where: { workspaceId },
-    include: {
-      version: {
-        select: {
-          id: true,
-          versionNo: true,
-          publishedAt: true,
-          restoredFromVersionId: true,
-          changeSummary: true,
+  const pub = options.termId !== undefined
+    ? await root.termPublication.findUnique({
+        where: { workspaceId_termId: { workspaceId, termId: options.termId } },
+        include: {
+          version: {
+            select: {
+              id: true,
+              termId: true,
+              versionNo: true,
+              publishedAt: true,
+              restoredFromVersionId: true,
+              changeSummary: true,
+            },
+          },
         },
-      },
-    },
-  });
+      })
+    : await root.workspacePublication.findUnique({
+        where: { workspaceId },
+        include: {
+          version: {
+            select: {
+              id: true,
+              termId: true,
+              versionNo: true,
+              publishedAt: true,
+              restoredFromVersionId: true,
+              changeSummary: true,
+            },
+          },
+        },
+      });
 
   if (!pub) {
     return { published: false as const, version: null, entries: [] };
@@ -951,20 +1038,37 @@ export async function getTeacherPublishedTimetable(
   root: PrismaClient,
   workspaceId: number,
   teacherId: number,
+  options: { termId?: number } = {},
 ) {
-  const pub = await root.workspacePublication.findUnique({
-    where: { workspaceId },
-    include: {
-      version: {
-        select: {
-          id: true,
-          versionNo: true,
-          publishedAt: true,
-          changeSummary: true,
+  const pub = options.termId !== undefined
+    ? await root.termPublication.findUnique({
+        where: { workspaceId_termId: { workspaceId, termId: options.termId } },
+        include: {
+          version: {
+            select: {
+              id: true,
+              termId: true,
+              versionNo: true,
+              publishedAt: true,
+              changeSummary: true,
+            },
+          },
         },
-      },
-    },
-  });
+      })
+    : await root.workspacePublication.findUnique({
+        where: { workspaceId },
+        include: {
+          version: {
+            select: {
+              id: true,
+              termId: true,
+              versionNo: true,
+              publishedAt: true,
+              changeSummary: true,
+            },
+          },
+        },
+      });
 
   const emptySummary = [1, 2, 3, 4, 5].map(day => ({ day, count: 0 }));
   if (!pub) {

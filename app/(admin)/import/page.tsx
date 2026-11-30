@@ -82,6 +82,21 @@ const TEMPLATES: Template[] = [
 type Workbook = Awaited<ReturnType<typeof readImportWorkbook>>;
 const actionNames = { add: "เพิ่ม", update: "แก้ไข", unchanged: "คงเดิม" };
 
+type SubjectTermConfig = {
+  code: string;
+  name: string;
+  academicYear: number;
+  termNo: number;
+  years: number[];
+  subjectType: "REGULAR" | "INTERNSHIP";
+};
+
+function parseDefaultYears(raw?: string): number[] {
+  if (!raw || !raw.trim()) return [1, 2, 3];
+  const parsed = [...new Set(raw.split(/[^0-9]+/).map(Number).filter(n => n === 1 || n === 2 || n === 3))];
+  return parsed.length > 0 ? parsed : [1, 2, 3];
+}
+
 export default function ImportPage() {
   const [type, setType] = useState<ImportType>("subjects");
   const [ready, setReady] = useState<{ book: Workbook; preview: ImportPreview } | null>(null);
@@ -89,6 +104,12 @@ export default function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
+  const [termConfigs, setTermConfigs] = useState<Record<string, SubjectTermConfig>>({});
+  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const [bulkYear, setBulkYear] = useState(2569);
+  const [bulkTerm, setBulkTerm] = useState(1);
+  const [bulkYears, setBulkYears] = useState<number[]>([1]);
+  const [bulkType, setBulkType] = useState<"REGULAR" | "INTERNSHIP">("REGULAR");
   const input = useRef<HTMLInputElement>(null);
   const locked = useRef(false);
   const template = TEMPLATES.find(item => item.type === type)!;
@@ -131,27 +152,101 @@ export default function ImportPage() {
   function clear() {
     setReady(null);
     setFileName("");
+    setTermConfigs({});
+    setSelectedCodes([]);
     if (input.current) input.current.value = "";
   }
 
   function pick(file: File) {
     void run(async () => {
       setReady(null);
+      setTermConfigs({});
+      setSelectedCodes([]);
       setFileName(file.name);
       const book = await readImportWorkbook(file);
       const preview: ImportPreview = await send("preview", book);
       setReady({ book, preview });
+      if (type === "subjects" && preview.issues.length === 0) {
+        const nextConfigs: Record<string, SubjectTermConfig> = {};
+        const codes: string[] = [];
+        for (const change of preview.changes) {
+          const code = change.after?.code || change.key;
+          if (!code) continue;
+          codes.push(code);
+          nextConfigs[code] = {
+            code,
+            name: change.after?.name || code,
+            academicYear: bulkYear,
+            termNo: bulkTerm,
+            years: parseDefaultYears(change.after?.eligibleYears),
+            subjectType: "REGULAR",
+          };
+        }
+        setTermConfigs(nextConfigs);
+        setSelectedCodes(codes);
+      }
+    });
+  }
+
+  function applyBulkTermConfig() {
+    if (selectedCodes.length === 0) return;
+    setTermConfigs(prev => {
+      const next = { ...prev };
+      for (const code of selectedCodes) {
+        const cur = next[code];
+        if (!cur) continue;
+        next[code] = {
+          ...cur,
+          academicYear: bulkYear,
+          termNo: bulkTerm,
+          years: bulkYears.length > 0 ? [...bulkYears] : cur.years,
+          subjectType: bulkType,
+        };
+      }
+      return next;
+    });
+  }
+
+  function toggleRowYear(code: string, y: number) {
+    setTermConfigs(prev => {
+      const cur = prev[code];
+      if (!cur) return prev;
+      const has = cur.years.includes(y);
+      const nextYears = has ? cur.years.filter(v => v !== y) : [...cur.years, y].sort((a, b) => a - b);
+      return { ...prev, [code]: { ...cur, years: nextYears } };
     });
   }
 
   function confirm() {
     if (!ready?.preview.token || ready.preview.issues.length) return;
     const { book, preview } = ready;
+    const configsToSave = type === "subjects" ? Object.values(termConfigs).filter(c => c.years.length > 0) : [];
     void run(async () => {
       setReady(null);
       const result = await send("confirm", book, preview.token);
+      let offeringSummary = "";
+      if (configsToSave.length > 0) {
+        const offRes = await workspaceFetch("/api/subject-offerings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            offerings: configsToSave.map(c => ({
+              subjectCode: c.code,
+              academicYear: c.academicYear,
+              termNo: c.termNo,
+              years: c.years,
+              subjectType: c.subjectType,
+            })),
+          }),
+        });
+        const offData = await offRes.json().catch(() => ({}));
+        if (!offRes.ok) {
+          throw new Error(offData.error ?? "นำเข้ารายวิชาแล้ว แต่บันทึกชั้นปีและภาคเรียนไม่สำเร็จ");
+        }
+        offeringSummary = ` · บันทึกเปิดสอน ${offData.savedCount ?? configsToSave.length} รายการ (${offData.termCount ?? 1} ภาคเรียน)`;
+      }
       clear();
-      setMessage(`นำเข้าสำเร็จ · เพิ่ม ${result.added} · แก้ไข ${result.updated} · คงเดิม ${result.unchanged}`);
+      setMessage(`นำเข้าสำเร็จ · เพิ่ม ${result.added} · แก้ไข ${result.updated} · คงเดิม ${result.unchanged}${offeringSummary}`);
     });
   }
 
@@ -183,10 +278,10 @@ export default function ImportPage() {
           </p>
         </div>
         <Link
-          href="/schedules"
+          href="/locked-slots"
           className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
-          ขั้นตอนถัดไป: จัดตารางเรียน →
+          ขั้นตอนถัดไป: ล็อกคาบ (ถ้าต้องการ) →
         </Link>
       </div>
 
@@ -317,6 +412,195 @@ export default function ImportPage() {
             </div>
           )}
 
+          {type === "subjects" && ready.preview.issues.length === 0 && Object.keys(termConfigs).length > 0 && (
+            <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+              <div>
+                <h3 className="text-sm font-semibold text-indigo-950">
+                  3. กำหนดชั้นปีและภาคเรียน (ตั้งค่าหลายแถวพร้อมกันหรือแก้ข้อยกเว้นรายวิชา)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  ระบบใช้ชั้นปีจากไฟล์ Excel เป็นค่าเริ่มต้น คุณสามารถเลือกหลายแถวเพื่อกำหนดปีการศึกษา/ภาคเรียนพร้อมกัน หรือปรับรายวิชาเฉพาะ เช่น ฝึกงานเฉพาะ ปวช.3 เทอม 2
+                </p>
+              </div>
+
+              {/* แถบตั้งค่าหลายแถวพร้อมกัน */}
+              <div className="flex flex-wrap items-end gap-3 rounded-lg border border-indigo-200 bg-white p-3 text-xs">
+                <label className="flex flex-col gap-1 font-medium text-slate-700">
+                  ปีการศึกษา (พ.ศ.)
+                  <input
+                    type="number"
+                    min="2500"
+                    max="2700"
+                    value={bulkYear}
+                    onChange={e => setBulkYear(Number(e.target.value) || 2569)}
+                    className="w-24 rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 font-medium text-slate-700">
+                  ภาคเรียน
+                  <select
+                    value={bulkTerm}
+                    onChange={e => setBulkTerm(Number(e.target.value))}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                  >
+                    <option value={1}>เทอม 1</option>
+                    <option value={2}>เทอม 2</option>
+                    <option value={3}>ภาคฤดูร้อน (3)</option>
+                  </select>
+                </label>
+                <div className="flex flex-col gap-1 font-medium text-slate-700">
+                  <span>ชั้นปี</span>
+                  <div className="flex items-center gap-2 py-1">
+                    {[1, 2, 3].map(y => (
+                      <label key={y} className="inline-flex items-center gap-1 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={bulkYears.includes(y)}
+                          onChange={() =>
+                            setBulkYears(prev =>
+                              prev.includes(y) ? prev.filter(v => v !== y) : [...prev, y].sort((a, b) => a - b),
+                            )
+                          }
+                        />
+                        ปวช.{y}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <label className="flex flex-col gap-1 font-medium text-slate-700">
+                  ประเภทวิชา
+                  <select
+                    value={bulkType}
+                    onChange={e => setBulkType(e.target.value as "REGULAR" | "INTERNSHIP")}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                  >
+                    <option value="REGULAR">วิชาเรียนปกติ</option>
+                    <option value="INTERNSHIP">ฝึกงาน</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={selectedCodes.length === 0}
+                  onClick={applyBulkTermConfig}
+                  className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                >
+                  ตั้งค่าให้ {selectedCodes.length} แถวที่เลือก
+                </button>
+              </div>
+
+              {/* ตารางกำหนดชั้นปีและภาคเรียนรายวิชา */}
+              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                <table className="w-full min-w-[44rem] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-700">
+                    <tr>
+                      <th className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          aria-label="เลือกทุกรายวิชา"
+                          checked={selectedCodes.length === Object.keys(termConfigs).length && selectedCodes.length > 0}
+                          onChange={e => setSelectedCodes(e.target.checked ? Object.keys(termConfigs) : [])}
+                        />
+                      </th>
+                      <th className="px-3 py-2">รหัส / รายวิชา</th>
+                      <th className="px-3 py-2">ปีการศึกษา</th>
+                      <th className="px-3 py-2">ภาคเรียน</th>
+                      <th className="px-3 py-2">ชั้นปีที่เปิดสอน</th>
+                      <th className="px-3 py-2">ข้อยกเว้น / ประเภท</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Object.values(termConfigs).map(cfg => (
+                      <tr key={cfg.code}>
+                        <td className="px-3 py-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`เลือก ${cfg.code}`}
+                            checked={selectedCodes.includes(cfg.code)}
+                            onChange={e =>
+                              setSelectedCodes(prev =>
+                                e.target.checked ? [...prev, cfg.code] : prev.filter(c => c !== cfg.code),
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <span className="font-semibold text-slate-900">{cfg.code}</span>
+                          <span className="ml-1.5 text-slate-600">{cfg.name}</span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            min="2500"
+                            max="2700"
+                            value={cfg.academicYear}
+                            onChange={e =>
+                              setTermConfigs(prev => ({
+                                ...prev,
+                                [cfg.code]: { ...cfg, academicYear: Number(e.target.value) || 2569 },
+                              }))
+                            }
+                            className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={cfg.termNo}
+                            onChange={e =>
+                              setTermConfigs(prev => ({
+                                ...prev,
+                                [cfg.code]: { ...cfg, termNo: Number(e.target.value) },
+                              }))
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value={1}>เทอม 1</option>
+                            <option value={2}>เทอม 2</option>
+                            <option value={3}>เทอม 3</option>
+                          </select>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex gap-2">
+                            {[1, 2, 3].map(y => (
+                              <label key={y} className="inline-flex items-center gap-1">
+                                <input
+                                  type="checkbox"
+                                  checked={cfg.years.includes(y)}
+                                  onChange={() => toggleRowYear(cfg.code, y)}
+                                />
+                                ปวช.{y}
+                              </label>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={cfg.subjectType}
+                            onChange={e =>
+                              setTermConfigs(prev => ({
+                                ...prev,
+                                [cfg.code]: { ...cfg, subjectType: e.target.value as "REGULAR" | "INTERNSHIP" },
+                              }))
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value="REGULAR">ปกติ</option>
+                            <option value="INTERNSHIP">ฝึกงาน</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
+                <span className="font-semibold">4. สรุปก่อนยืนยัน:</span>{" "}
+                นำเข้ารายวิชา {Object.keys(termConfigs).length} วิชา · กำหนดเปิดสอน{" "}
+                {Object.values(termConfigs).reduce((sum, c) => sum + c.years.length, 0)} รายการตามชั้นปีและภาคเรียน
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button
               type="button"
@@ -332,7 +616,7 @@ export default function ImportPage() {
               disabled={busy || !ready.preview.token || !!ready.preview.issues.length}
               className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-40"
             >
-              ยืนยันนำเข้า
+              {type === "subjects" && Object.keys(termConfigs).length > 0 ? "ยืนยันนำเข้าและบันทึกภาคเรียน" : "ยืนยันนำเข้า"}
             </button>
           </div>
         </section>

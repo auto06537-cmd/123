@@ -36,9 +36,10 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 
     const groupIds = [...new Set([existing.classGroupId, ...existing.groups.map((group) => group.classGroupId)])];
     const time = { dayOfWeek, periodId };
+    const termFilter = { termId: existing.termId ?? null };
     const conflict = await tx.schedule.findFirst({
       where: {
-        ...time, id: { not: id },
+        ...time, ...termFilter, id: { not: id },
         OR: [
           { roomId },
           { classGroupId: { in: groupIds } },
@@ -47,7 +48,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         ],
       },
     });
-    const lock = await tx.lockedSlot.findFirst({ where: { ...time, classGroupId: { in: groupIds } } });
+    const lock = await tx.lockedSlot.findFirst({ where: { ...time, ...termFilter, classGroupId: { in: groupIds } } });
     const scheduledGroups = await tx.classGroup.findMany({ where: { id: { in: groupIds } } });
     const late = scheduledGroups.some(group => group.maxEndPeriod != null && group.maxEndPeriod < period.periodNo);
     if (scheduledGroups.some(group => noClassroomTimetable(group) || isWeeklyClosed(group, dayOfWeek))) {
@@ -60,7 +61,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
       const teacherId = existing.teacherId;
       const teacher = await tx.teacher.findUnique({ where: { id: teacherId } });
       const busy = await tx.teacherBusy.findFirst({ where: { ...time, teacherId } });
-      const load = await tx.schedule.count({ where: { dayOfWeek, teacherId, id: { not: id } } });
+      const load = await tx.schedule.count({ where: { ...termFilter, dayOfWeek, teacherId, id: { not: id } } });
       if (!teacher || busy || load >= teacher.maxPeriodsPerDay) {
         return NextResponse.json({ error: "ครูไม่ว่างหรือถึงเพดานสอนรายวัน" }, { status: 409 });
       }

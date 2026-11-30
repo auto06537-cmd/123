@@ -1,6 +1,7 @@
 import { noClassroomTimetable } from "@/lib/school-calendar";
 import { newGenerationSeed, parseGenerationSeed } from "@/lib/schedule-seed";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSchedule, saveSchedule, generateSchedulePaired, saveAllSchedules } from "@/lib/scheduler";
 import { isObject, positiveInt } from "../schedules/data";
@@ -26,13 +27,22 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
   }
-  if (!isObject(body) || Object.keys(body).some((key) => key !== "year" && key !== "usePairing" && key !== "seed")) {
+  if (!isObject(body) || Object.keys(body).some((key) => key !== "year" && key !== "usePairing" && key !== "seed" && key !== "termId")) {
     return NextResponse.json({ error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
   }
   const year = positiveInt(body.year);
   if ((body.year !== undefined && !year) ||
       (body.usePairing !== undefined && typeof body.usePairing !== "boolean")) {
     return NextResponse.json({ error: "ชั้นปีหรือโหมดจับคู่ไม่ถูกต้อง" }, { status: 400 });
+  }
+
+  const parsedTerm = parseOptionalTermId(body.termId);
+  if (parsedTerm === "INVALID") {
+    return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  }
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) {
+    return NextResponse.json({ error: termScope.error }, { status: 400 });
   }
 
   const supplied = parseGenerationSeed(body.seed);
@@ -95,7 +105,7 @@ export async function POST(req: NextRequest) {
   const pairedIds = new Set(pairs.flat());
   if (pairs.length) {
     try {
-      const plan = await generateSchedulePaired(pairs, prisma, seed);
+      const plan = await generateSchedulePaired(pairs, prisma, seed, termScope.termId);
       if (plan.unplaced.length) {
         for (const group of groups) {
           if (!pairedIds.has(group.id)) continue;
@@ -112,7 +122,7 @@ export async function POST(req: NextRequest) {
           failureKinds.set(group.id, "validation");
         }
       } else {
-        await saveAllSchedules(plan, prisma);
+        await saveAllSchedules(plan, prisma, termScope.termId);
         for (const group of groups) {
           if (!pairedIds.has(group.id)) continue;
           resultsById.set(group.id, {
@@ -140,7 +150,7 @@ export async function POST(req: NextRequest) {
   for (const group of groups) {
     if (noClassroomTimetable(group) || pairedIds.has(group.id) || invalidPairGroupIds.has(group.id)) continue;
     try {
-      const plan = await generateSchedule(group.id, prisma, seed);
+      const plan = await generateSchedule(group.id, prisma, seed, termScope.termId);
       if (plan.unplaced.length) {
         resultsById.set(group.id, {
           classGroup: group.name,
@@ -152,7 +162,7 @@ export async function POST(req: NextRequest) {
         failureKinds.set(group.id, "validation");
         continue;
       }
-      await saveSchedule(group.id, plan, prisma);
+      await saveSchedule(group.id, plan, prisma, termScope.termId);
       resultsById.set(group.id, { classGroup: group.name, count: plan.length, success: true });
     } catch (error) {
       console.error("Generate group error:", error);

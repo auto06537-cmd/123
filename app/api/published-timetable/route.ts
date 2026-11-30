@@ -20,9 +20,14 @@ export async function GET(req: NextRequest) {
   if (rawGroupId !== null && classGroupId === undefined) {
     return reply({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, 400);
   }
+  const rawTermId = searchParams.get("termId");
+  const termId = positiveInt(rawTermId);
+  if (rawTermId !== null && termId === undefined) {
+    return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
+  }
 
   try {
-    const result = await getPublishedTimetable(prisma, authz.workspaceId, { classGroupId });
+    const result = await getPublishedTimetable(prisma, authz.workspaceId, { classGroupId, termId });
     return reply({ workspaceId: authz.workspaceId, ...result }, 200);
   } catch {
     return reply({ error: "ไม่สามารถอ่านตารางเผยแพร่ได้ในขณะนี้" }, 503);

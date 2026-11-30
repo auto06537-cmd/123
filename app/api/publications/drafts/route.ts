@@ -3,7 +3,7 @@ import { authorizeWorkspaceAccess } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 import { createDraftVersion, PublicationError } from "@/lib/publication";
 import { readJsonBody, RequestBodyError } from "@/lib/request-json";
-import { isObject } from "@/app/api/schedules/data";
+import { isObject, positiveInt } from "@/app/api/schedules/data";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
 
   try {
     let changeSummary: string | null = null;
+    let termId: number | null | undefined = undefined;
     if (req.headers.get("content-type")) {
       const body = await readJsonBody(req, 4096);
       if (!isObject(body)) return reply({ error: "คำขอไม่ถูกต้อง" }, 400);
@@ -26,13 +27,24 @@ export async function POST(req: NextRequest) {
         }
         changeSummary = body.changeSummary;
       }
+      if (body.termId !== undefined) {
+        if (body.termId === null) {
+          termId = null;
+        } else {
+          const parsedTermId = positiveInt(body.termId);
+          if (!parsedTermId) {
+            return reply({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, 400);
+          }
+          termId = parsedTermId;
+        }
+      }
     }
 
     const result = await createDraftVersion(
       prisma,
       authz.workspaceId,
       { kind: authz.actorKind, id: authz.actorId },
-      { changeSummary },
+      { changeSummary, termId },
     );
     return reply(result, 201);
   } catch (error) {

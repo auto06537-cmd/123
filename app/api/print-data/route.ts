@@ -1,6 +1,7 @@
 import { calendarNote, isMonday } from "@/lib/school-calendar";
 import { positiveInt, scheduleForGroup } from "../schedules/data";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "ต้องระบุ classGroupId" }, { status: 400 });
   }
 
+  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
+
   const classGroup = await prisma.classGroup.findUnique({
     where: { id: classGroupId },
   });
@@ -26,7 +32,7 @@ export async function GET(req: NextRequest) {
   if (!classGroup) return NextResponse.json({ error: "ไม่พบกลุ่มเรียน" }, { status: 404 });
   const calendarNotes = Object.fromEntries([1, 2, 3, 4, 5].map(day => [day, calendarNote(classGroup, day, week)]));
   const storedSchedules = await prisma.schedule.findMany({
-    where: scheduleForGroup(classGroupId),
+    where: { termId: termScope.termId, ...scheduleForGroup(classGroupId) },
     include: {
       subject: true,
       room: true,

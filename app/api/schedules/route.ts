@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { positiveInt, scheduleForGroup, scheduleInclude, scheduleOrder } from "./data";
 
@@ -13,8 +14,16 @@ export async function GET(req: NextRequest) {
   const id = positiveInt(raw);
   if (raw !== null && !id) return NextResponse.json({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, { status: 400 });
 
+  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
+
   const schedules = await prisma.schedule.findMany({
-    where: id ? scheduleForGroup(id) : {},
+    where: {
+      termId: termScope.termId,
+      ...(id ? scheduleForGroup(id) : {}),
+    },
     include: scheduleInclude,
     orderBy: scheduleOrder,
   });
@@ -29,8 +38,13 @@ export async function DELETE(req: NextRequest) {
   const id = positiveInt(req.nextUrl.searchParams.get("classGroupId"));
   if (!id) return NextResponse.json({ error: "รหัสกลุ่มเรียนไม่ถูกต้อง" }, { status: 400 });
 
+  const parsedTerm = parseOptionalTermId(req.nextUrl.searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
+
   return prisma.$transaction(async (tx) => {
-    const scope = { ...scheduleForGroup(id), isLocked: false };
+    const scope = { ...scheduleForGroup(id), termId: termScope.termId, isLocked: false };
     const shared = await tx.schedule.findFirst({
       where: { ...scope, groups: { some: { classGroupId: { not: id } } } },
     });

@@ -74,6 +74,7 @@ function fixture(groupSpecs, options = {}) {
     if (name === "@/lib/authorization") return { authorizeWorkspaceAccess: async () => ({ ok: true, prisma, workspaceId: 1 }) };
     if (name === "@/lib/scheduler") return scheduler;
     if (name === "@/lib/schedule-seed") return generationSeed;
+    if (name === "@/lib/term-scope") return require("../../../lib/term-scope.ts");
     if (name === "@/lib/school-calendar") return require("../../../lib/school-calendar.ts");
     if (name === "../schedules/data") return {
       isObject: (value) => value !== null && typeof value === "object" && !Array.isArray(value),

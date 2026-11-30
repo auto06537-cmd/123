@@ -22,6 +22,14 @@ type PublishedResponse = {
   schedules?: PublicationEntry[];
 };
 
+type TermOption = {
+  id: number;
+  academicYear: number;
+  termNo: number;
+  label: string;
+  isActive: boolean;
+};
+
 export default function PublishedTimetableClient({
   teacherOnly,
   workspaceName = "",
@@ -29,6 +37,8 @@ export default function PublishedTimetableClient({
   teacherOnly: boolean;
   workspaceName?: string;
 }) {
+  const [terms, setTerms] = useState<TermOption[]>([]);
+  const [selectedTermId, setSelectedTermId] = useState<string>("");
   const [state, setState] = useState<PublishedResponse | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -48,7 +58,21 @@ export default function PublishedTimetableClient({
 
   useEffect(() => {
     const controller = new AbortController();
-    const path = teacherOnly ? "/api/teacher/published-schedule" : "/api/published-timetable";
+    workspaceFetch("/api/terms", { signal: controller.signal })
+      .then(async res => {
+        const body = await res.json().catch(() => null);
+        if (!controller.signal.aborted && res.ok && body && Array.isArray(body.terms)) {
+          setTerms(body.terms);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const basePath = teacherOnly ? "/api/teacher/published-schedule" : "/api/published-timetable";
+    const path = selectedTermId ? `${basePath}?termId=${encodeURIComponent(selectedTermId)}` : basePath;
     void (async () => {
       try {
         const response = await workspaceFetch(path, { signal: controller.signal });
@@ -66,7 +90,7 @@ export default function PublishedTimetableClient({
       }
     })();
     return () => controller.abort();
-  }, [teacherOnly, attempt]);
+  }, [teacherOnly, attempt, selectedTermId]);
 
   const rawEntries = useMemo(
     () => (teacherOnly ? state?.schedules : state?.entries) ?? [],
@@ -241,6 +265,23 @@ export default function PublishedTimetableClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {terms.length > 0 && (
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <span>ภาคเรียน</span>
+                  <select
+                    aria-label="เลือกภาคเรียน"
+                    value={selectedTermId}
+                    onChange={e => { setState(null); setError(""); setSelectedTermId(e.target.value); }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="">ฉบับล่าสุดของชุดงาน</option>
+                    {terms.map(t => (
+                      <option key={t.id} value={String(t.id)}>{t.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               {!teacherOnly && snapshotGroups.length > 0 && (
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                   <span>กลุ่มเรียน</span>

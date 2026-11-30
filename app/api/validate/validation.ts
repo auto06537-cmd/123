@@ -3,7 +3,9 @@ import { internshipNeedsPolicy, isWeeklyClosed, noClassroomTimetable } from "@/l
 import type { WorkspaceQueries } from "@/lib/workspace-prisma";
 import { scheduleInclude } from "../schedules/data";
 
-type ValidationQueries = Pick<WorkspaceQueries, "schedule" | "subject" | "classGroup" | "period" | "lockedSlot">;
+type ValidationQueries = Pick<WorkspaceQueries, "schedule" | "subject" | "classGroup" | "period" | "lockedSlot"> & {
+  subjectOffering?: WorkspaceQueries["subjectOffering"];
+};
 type PublicationBlocker = "EMPTY_TIMETABLE" | "VALIDATION_ERRORS" | "MISSING_PERIODS";
 
 interface Issue {
@@ -18,10 +20,12 @@ interface Issue {
   missingPeriods?: number;
 }
 
-export async function validateTimetable(prisma: ValidationQueries, classGroupId?: number) {
+export async function validateTimetable(prisma: ValidationQueries, classGroupId?: number, termId?: number | null) {
   const issues: Issue[] = [];
+  const termWhere = termId === undefined ? {} : { termId };
 
   const schedules = await prisma.schedule.findMany({
+    where: termWhere,
     include: { ...scheduleInclude, teacher: true },
   });
   type Schedule = typeof schedules[number];
@@ -32,7 +36,36 @@ export async function validateTimetable(prisma: ValidationQueries, classGroupId?
   const groupNames = (schedule: Schedule) =>
     [...new Set([schedule.classGroup.name, ...schedule.groups.map(group => group.classGroup.name)])].join(", ");
 
-  const subjects = await prisma.subject.findMany({ include: { eligibleYears: true } });
+  const rawSubjects = await prisma.subject.findMany({ include: { eligibleYears: true } });
+  let subjects = rawSubjects;
+  if (termId !== undefined && termId !== null && prisma.subjectOffering) {
+    try {
+      const termOfferings = await prisma.subjectOffering.findMany({ where: { termId } });
+      if (termOfferings.length > 0) {
+        const bySubject = new Map<number, typeof termOfferings>();
+        for (const off of termOfferings) {
+          const list = bySubject.get(off.subjectId) ?? [];
+          list.push(off);
+          bySubject.set(off.subjectId, list);
+        }
+        subjects = rawSubjects
+          .filter(s => bySubject.has(s.id))
+          .map(s => {
+            const offs = bySubject.get(s.id)!;
+            const overrideType = offs.every(o => o.subjectType === "INTERNSHIP") ? "INTERNSHIP" : s.subjectType;
+            const overridePeriods = offs[0]?.periodsPerWeek ?? s.periodsPerWeek;
+            return {
+              ...s,
+              subjectType: overrideType,
+              periodsPerWeek: overridePeriods,
+              eligibleYears: offs.map(o => ({ id: o.id, workspaceId: o.workspaceId, subjectId: s.id, year: o.year })),
+            };
+          });
+      }
+    } catch {
+      subjects = rawSubjects;
+    }
+  }
   const allGroups = await prisma.classGroup.findMany({
     orderBy: [{ year: "asc" }, { name: "asc" }, { id: "asc" }],
     include: { subjectRequirements: true },
@@ -81,7 +114,7 @@ export async function validateTimetable(prisma: ValidationQueries, classGroupId?
     where: { isLunch: false }, orderBy: { periodNo: "asc" },
   });
   const lockedSlots = await prisma.lockedSlot.findMany({
-    where: { classGroupId: { in: classGroups.map(group => group.id) } },
+    where: { ...termWhere, classGroupId: { in: classGroups.map(group => group.id) } },
   });
   for (const group of classGroups) {
     const groupSchedules = schedules.filter(s => belongsTo(s, group.id));

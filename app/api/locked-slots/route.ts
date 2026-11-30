@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -10,9 +11,20 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const classGroupId = searchParams.get("classGroupId");
+  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  if (parsedTerm === "INVALID") {
+    return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  }
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) {
+    return NextResponse.json({ error: termScope.error }, { status: 400 });
+  }
 
   const slots = await prisma.lockedSlot.findMany({
-    where: classGroupId ? { classGroupId: Number(classGroupId) } : {},
+    where: {
+      termId: termScope.termId,
+      ...(classGroupId ? { classGroupId: Number(classGroupId) } : {}),
+    },
     include: { subject: true, period: true, classGroup: true },
   });
   return NextResponse.json(slots);
@@ -23,14 +35,24 @@ export async function POST(req: NextRequest) {
   if (!authz.ok) return authz.error;
   const { prisma } = authz;
 
-  const { classGroupId, subjectId, periodId, dayOfWeek, label } = await req.json();
+  const { classGroupId, subjectId, periodId, dayOfWeek, label, termId: rawTermId } = await req.json();
 
   if (!classGroupId || !periodId || !dayOfWeek || !label) {
     return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
   }
 
+  const parsedTerm = parseOptionalTermId(rawTermId);
+  if (parsedTerm === "INVALID") {
+    return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  }
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) {
+    return NextResponse.json({ error: termScope.error }, { status: 400 });
+  }
+
   const slot = await prisma.lockedSlot.create({
     data: {
+      termId: termScope.termId,
       classGroupId: Number(classGroupId),
       subjectId: subjectId ? Number(subjectId) : null,
       periodId: Number(periodId),

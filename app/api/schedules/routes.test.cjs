@@ -21,6 +21,7 @@ function loader(prisma, scheduler = {}) {
       if (name === "@/lib/authorization") return { authorizeWorkspaceAccess: async () => ({ ok: true, prisma, workspaceId: 1 }) };
       if (name === "@/lib/school-calendar") return require("../../../lib/school-calendar.ts");
       if (name === "@/lib/schedule-seed") return require("../../../lib/schedule-seed.ts");
+      if (name === "@/lib/term-scope") return require("../../../lib/term-scope.ts");
       if (name === "@/lib/workspace-session") return { resolveBusinessWorkspace: async () => ({ prisma, workspaceId: 1 }) };
       if (name === "@/lib/scheduler") return scheduler;
       return load(join(dirname(file), name + ".ts"));

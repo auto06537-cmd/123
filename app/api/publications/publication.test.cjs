@@ -22,6 +22,7 @@ const migrations = [
   "20261129_group_calendar_rules",
   "20261130_email_password_registration",
   "20261201_phase6_publication",
+  "20261202_academic_terms_and_offerings",
 ];
 
 function applyMigration(db, name) {
@@ -216,11 +217,13 @@ async function setupHarness(t) {
     "@/app/api/validate/validation": validation,
   });
 
+  const termScope = transpile("lib/term-scope.ts", {});
   const routeDeps = {
     "next/server": nextServer,
     "@/lib/authorization": authzExports,
     "@/lib/prisma": { prisma: root },
     "@/lib/publication": publication,
+    "@/lib/term-scope": termScope,
     "@/app/api/validate/validation": validation,
     "@/lib/request-json": reqJson,
     "@/app/api/schedules/data": schedData,

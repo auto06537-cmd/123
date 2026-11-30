@@ -1,4 +1,5 @@
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { parseOptionalTermId, resolveWorkspaceTermId } from "@/lib/term-scope";
 import { NextRequest, NextResponse } from "next/server";
 import { positiveInt, scheduleInclude, scheduleOrder } from "../schedules/data";
 
@@ -16,8 +17,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "รหัสครูไม่ถูกต้อง" }, { status: 400 });
   }
 
+  const parsedTerm = parseOptionalTermId(searchParams.get("termId"));
+  if (parsedTerm === "INVALID") return NextResponse.json({ error: "รหัสภาคเรียนไม่ถูกต้อง" }, { status: 400 });
+  const termScope = await resolveWorkspaceTermId(prisma, authz.workspaceId, parsedTerm);
+  if (!termScope.ok) return NextResponse.json({ error: termScope.error }, { status: 400 });
+
   const schedules = await prisma.schedule.findMany({
-    where: { teacherId },
+    where: { termId: termScope.termId, teacherId },
     include: scheduleInclude,
     orderBy: scheduleOrder,
   });
