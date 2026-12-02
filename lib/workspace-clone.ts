@@ -43,9 +43,10 @@ export async function cloneWorkspaceData(tx: Db, sourceId: number, workspaceId: 
   const periodId = remap(periods, newPeriods, i => periods[i].periodNo, i => newPeriods[i].periodNo);
   const teacherId = remap(teachers, newTeachers, i => teachers[i].code, i => newTeachers[i].code);
 
-  const [years, requirements, links, busy, locks, schedules, associations] = await Promise.all([
+  const [years, requirements, links, busy, locks, roomRules, schedules, associations] = await Promise.all([
     tx.subjectYear.findMany(scope), tx.classGroupSubject.findMany(scope), tx.teacherSubject.findMany(scope),
-    tx.teacherBusy.findMany(scope), tx.lockedSlot.findMany(scope), tx.schedule.findMany(scope), tx.scheduleGroup.findMany(scope),
+    tx.teacherBusy.findMany(scope), tx.lockedSlot.findMany(scope), tx.subjectRoomRule.findMany(scope),
+    tx.schedule.findMany(scope), tx.scheduleGroup.findMany(scope),
   ]);
   if (years.length) await tx.subjectYear.createMany({ data: years.map(row => ({ ...row, workspaceId, subjectId: lookup(subjectId, row.subjectId) })) });
   if (requirements.length) await tx.classGroupSubject.createMany({ data: requirements.map(row => ({
@@ -60,6 +61,9 @@ export async function cloneWorkspaceData(tx: Db, sourceId: number, workspaceId: 
   if (locks.length) await tx.lockedSlot.createMany({ data: locks.map(({ id, ...row }) => ({
     ...row, workspaceId, classGroupId: lookup(groupId, row.classGroupId), periodId: lookup(periodId, row.periodId),
     subjectId: row.subjectId === null ? null : lookup(subjectId, row.subjectId),
+  })) });
+  if (roomRules.length) await tx.subjectRoomRule.createMany({ data: roomRules.map(({ id, createdAt, ...row }) => ({
+    ...row, workspaceId, subjectId: lookup(subjectId, row.subjectId), roomId: lookup(roomId, row.roomId),
   })) });
   if (!schedules.length) return;
 

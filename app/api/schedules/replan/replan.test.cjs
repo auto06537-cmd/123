@@ -23,6 +23,8 @@ const migrations = [
   "20261130_email_password_registration",
   "20261201_phase6_publication",
   "20261202_academic_terms_and_offerings",
+  "20261203_schedule_version_term_fk",
+  "20261204_subject_room_rules",
 ];
 
 function applyMigration(db, name) {
@@ -195,9 +197,11 @@ async function setupHarness(t) {
   const reqJson = transpile("lib/request-json.ts", {});
   const schedData = transpile("app/api/schedules/data.ts", {});
   const groupReqs = transpile("lib/group-subject-requirements.ts", {});
+  const roomRules = transpile("lib/room-rules.ts", {});
   const schoolCal = transpile("lib/school-calendar.ts", {});
   const validation = transpile("app/api/validate/validation.ts", {
     "@/lib/group-subject-requirements": groupReqs,
+    "@/lib/room-rules": roomRules,
     "@/lib/school-calendar": schoolCal,
     "../schedules/data": schedData,
   });
@@ -230,6 +234,7 @@ async function setupHarness(t) {
   const replan = transpile("lib/replan.ts", {
     "./school-calendar": schoolCal,
     "./publication": publication,
+    "./room-rules": roomRules,
   });
 
   const deps = {

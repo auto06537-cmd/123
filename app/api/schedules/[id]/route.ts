@@ -1,5 +1,6 @@
 import { isWeeklyClosed, noClassroomTimetable } from "@/lib/school-calendar";
 import { authorizeWorkspaceAccess } from "@/lib/authorization";
+import { checkRoomAllowedForSubject, evaluateSubjectRoomPolicy } from "@/lib/room-rules";
 import { NextRequest, NextResponse } from "next/server";
 import { isObject, positiveInt, scheduleInclude } from "../data";
 
@@ -21,7 +22,10 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   }
 
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.schedule.findUnique({ where: { id }, include: { groups: true, subject: { select: { subjectType: true } } } });
+    const existing = await tx.schedule.findUnique({
+      where: { id },
+      include: { groups: true, subject: { select: { id: true, name: true, subjectType: true } } },
+    });
     if (!existing) return NextResponse.json({ error: "ไม่พบข้อมูล" }, { status: 404 });
     if (existing.isLocked) return NextResponse.json({ error: "คาบนี้ถูกล็อก" }, { status: 409 });
 
@@ -37,6 +41,44 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const groupIds = [...new Set([existing.classGroupId, ...existing.groups.map((group) => group.classGroupId)])];
     const time = { dayOfWeek, periodId };
     const termFilter = { termId: existing.termId ?? null };
+
+    if (existing.subject && tx.subjectRoomRule) {
+      const [allRooms, roomRules] = await Promise.all([
+        tx.room.findMany({ select: { id: true, name: true, capacity: true } }),
+        tx.subjectRoomRule.findMany({
+          select: { ownerType: true, mode: true, subjectId: true, roomId: true },
+        }),
+      ]);
+      const roomCheck = checkRoomAllowedForSubject(existing.subject, room, allRooms, roomRules);
+      if (!roomCheck.allowed) {
+        return NextResponse.json({ error: roomCheck.reason ?? "ห้องเรียนนี้ไม่ตรงตามกฎล็อกห้อง" }, { status: 409 });
+      }
+      if (existing.roomId !== roomId) {
+        const policy = evaluateSubjectRoomPolicy(existing.subject, allRooms, roomRules);
+        if (policy.requiredRoomIds.has(existing.roomId)) {
+          const stillUsed = await tx.schedule.findFirst({
+            where: {
+              ...termFilter,
+              id: { not: id },
+              subjectId: existing.subjectId,
+              roomId: existing.roomId,
+              OR: [
+                { classGroupId: { in: groupIds } },
+                { groups: { some: { classGroupId: { in: groupIds } } } },
+              ],
+            },
+            select: { id: true },
+          });
+          if (!stillUsed) {
+            const oldRoom = allRooms.find(r => r.id === existing.roomId);
+            return NextResponse.json(
+              { error: `ไม่สามารถย้ายออกจากห้อง "${oldRoom?.name ?? existing.roomId}" ได้ เนื่องจากกฎห้องบังคับให้วิชา "${existing.subject.name}" ต้องใช้ห้องนี้` },
+              { status: 409 },
+            );
+          }
+        }
+      }
+    }
     const conflict = await tx.schedule.findFirst({
       where: {
         ...time, ...termFilter, id: { not: id },

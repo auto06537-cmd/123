@@ -2,6 +2,7 @@ import { internshipNeedsPolicy, isWeeklyClosed, noClassroomDays, noClassroomTime
 import { generationRandom } from "./schedule-seed";
 import { prisma, type WorkspaceQueries } from "./workspace-prisma";
 import { isSubjectEligible, subjectYearMismatch, pairedRequirementMismatch, requiredPeriodsByGroup, requirementSignature } from "./group-subject-requirements";
+import { evaluateSubjectRoomPolicy, missingRequiredRooms, roomRuleSignature, type RoomRuleRow, type SubjectRoomPolicy } from "./room-rules";
 
 const DAYS = [1, 2, 3, 4, 5];
 
@@ -79,6 +80,16 @@ async function loadState(db: Db, targets: number[], requestedTermId?: number | n
   }
   const termWhere = hasTermSupport ? { termId } : {};
   const rooms = await db.room.findMany({ orderBy: { id: "asc" } });
+  let roomRules: RoomRuleRow[] = [];
+  if (db.subjectRoomRule) {
+    try {
+      roomRules = await db.subjectRoomRule.findMany({
+        select: { ownerType: true, mode: true, subjectId: true, roomId: true },
+      });
+    } catch {
+      roomRules = [];
+    }
+  }
   const periods = await db.period.findMany({ orderBy: { periodNo: "asc" } });
   const teachers = await db.teacher.findMany({ include: { teacherBusy: true } });
   const locks = await db.lockedSlot.findMany({ where: { ...termWhere, classGroupId: { in: targets } } });
@@ -143,13 +154,25 @@ async function loadState(db: Db, targets: number[], requestedTermId?: number | n
     .filter(subject => requirements.get(group.id)?.has(subject.id) && !isSubjectEligible(subject, group.year))
     .map(subject => `${group.id}:${subject.id}`)).sort();
 
+  const policyCache = new Map<number, SubjectRoomPolicy>();
+  function subjectRoomPolicy(subject: typeof subjects[number]): SubjectRoomPolicy {
+    let cached = policyCache.get(subject.id);
+    if (!cached) {
+      cached = evaluateSubjectRoomPolicy(subject, rooms, roomRules);
+      policyCache.set(subject.id, cached);
+    }
+    return cached;
+  }
+
   return {
     termId, hasTermSupport,
-    groups, subjects, rooms, periods, subjectById, replaceIds, retained,
+    groups, subjects, rooms, roomRules, periods, subjectById, replaceIds, retained,
     requirements, signature: JSON.stringify([termId, requirementSignature(requirements), eligibility,
+      roomRuleSignature(roomRules),
       groups.map(group => [group.id, group.closedWeekdays ?? 0, group.internshipMode ?? null]).sort(([a], [b]) => Number(a) - Number(b)),
       subjects.filter(subject => subject.subjectType === "INTERNSHIP").map(subject => subject.id)]),
     eligible: (groupId: number, subject: typeof subjects[number]) => isSubjectEligible(subject, groupById.get(groupId)?.year),
+    subjectRoomPolicy,
     reserve, groupFree, teacherFree, roomFree, groupSlots,
   };
 }
@@ -242,6 +265,35 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
       return;
     }
 
+    const roomPolicy = state.subjectRoomPolicy(subject);
+    if (roomPolicy.conflicts.length > 0) {
+      report(remaining, roomPolicy.conflicts.join(" / "));
+      return;
+    }
+    if (roomPolicy.allowedRooms.length < resourceCount) {
+      report(
+        remaining,
+        separate
+          ? `วิชา "${subject.name}" เรียนแยกห้องต้องใช้ ${resourceCount} ห้องพร้อมกัน แต่กฎห้องอนุญาตเพียง ${roomPolicy.allowedRooms.length} ห้อง`
+          : `ไม่มีห้องเรียนที่อนุญาตสำหรับวิชา "${subject.name}" ตามกฎล็อกห้อง`,
+      );
+      return;
+    }
+
+    const usedRoomIds = new Set<number>(
+      state.retained
+        .filter(({ row, groupIds }) => row.subjectId === subject.id && ids.some(id => groupIds.includes(id)))
+        .map(({ row }) => row.roomId),
+    );
+    const initialMissingRequired = missingRequiredRooms(roomPolicy, usedRoomIds);
+    if (initialMissingRequired.length > remaining * resourceCount) {
+      report(
+        remaining,
+        `กฎห้องกำหนดให้วิชา "${subject.name}" ต้องใช้ครบ ${roomPolicy.requiredRooms.length} ห้อง (${roomPolicy.requiredRooms.map(r => r.name).join(", ")}) แต่คาบที่เหลือ (${remaining * resourceCount} ช่องห้อง) ไม่เพียงพอ`,
+      );
+      return;
+    }
+
     const daily = new Map<number, number>();
     for (const key of retainedSlots[0]) {
       const day = Number(key.split("-")[0]);
@@ -262,9 +314,12 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
       return penalty;
     }
 
-    function place(size: number) {
+    function place(size: number, mustUseRoomIds: readonly number[] = []) {
       blocked.clear();
       let fallback: { penalty: number; commit: () => void } | undefined;
+      const mustUseSet = new Set(mustUseRoomIds);
+      const requiredPickCount = Math.min(mustUseRoomIds.length, resourceCount);
+
       for (const day of shuffle(DAYS, random)) {
         if (!paired && (daily.get(day) ?? 0) + size > 2) {
           blocked.add("ครบเพดานคาบรายวิชาต่อวัน");
@@ -279,9 +334,26 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
             blocked.add("กลุ่มไม่ว่าง คาบล็อก หรือเกินคาบเลิกเรียน");
             continue;
           }
-          const rooms = state.rooms.filter((room) => periodIds.every((pid) => state.roomFree(room.id, day, pid)));
-          if (rooms.length < resourceCount) {
-            blocked.add("ห้องว่างไม่พอ");
+          const freeAllowedRooms = roomPolicy.allowedRooms.filter((room) => periodIds.every((pid) => state.roomFree(room.id, day, pid)));
+          let chosenRooms = freeAllowedRooms;
+          if (requiredPickCount > 0) {
+            const freeRequired = freeAllowedRooms.filter(room => mustUseSet.has(room.id));
+            if (freeRequired.length < requiredPickCount || freeAllowedRooms.length < resourceCount) {
+              const names = roomPolicy.requiredRooms
+                .filter(room => mustUseSet.has(room.id))
+                .map(room => room.name)
+                .join(", ");
+              blocked.add(`ห้องที่บังคับใช้ (${names}) ไม่ว่าง`);
+              continue;
+            }
+            const others = freeAllowedRooms.filter(room => !mustUseSet.has(room.id));
+            chosenRooms = [...freeRequired.slice(0, requiredPickCount), ...others].slice(0, resourceCount);
+          } else if (freeAllowedRooms.length < resourceCount) {
+            blocked.add(
+              roomPolicy.hasSubjectRule || roomPolicy.hasRoomRules
+                ? `ห้องที่อนุญาตตามกฎ (${roomPolicy.allowedRooms.map(r => r.name).join(", ")}) ไม่ว่างพอ`
+                : "ห้องว่างไม่พอ",
+            );
             continue;
           }
           const teachers = teacherIds.filter((id) => state.teacherFree(id, day, periodIds));
@@ -292,10 +364,11 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
           const commit = () => {
             for (const periodId of periodIds) {
               for (let i = 0; i < resourceCount; i++) {
+                usedRoomIds.add(chosenRooms[i].id);
                 add({
                   classGroupId: ids[i], sharedGroupId: paired && !separate ? ids[1] : undefined,
                   pairedMode: paired ? (separate ? "SEPARATE_ROOMS" : "SHARED_ROOM") : undefined,
-                  subjectId: subject.id, roomId: rooms[i].id, teacherId: teachers[i], dayOfWeek: day, periodId,
+                  subjectId: subject.id, roomId: chosenRooms[i].id, teacherId: teachers[i], dayOfWeek: day, periodId,
                 });
               }
             }
@@ -316,12 +389,28 @@ async function generate(groupIds: number[], pairs: number[][], db: Db, seed?: nu
       return false;
     }
 
-    // Preserve the preference for up to two double periods in ordinary subjects.
+    // Preserve the preference for up to two double periods in ordinary subjects,
+    // without starving remaining required rooms under ALL_OF / REQUIRE_ALL rules.
     const doubleBlocks = paired ? 0 : Math.min(2, remaining >= 3 ? Math.floor(remaining / 2) : 0);
     for (let i = 0; i < doubleBlocks; i++) {
-      if (place(2)) remaining -= 2;
+      const uncovered = missingRequiredRooms(roomPolicy, usedRoomIds);
+      const minPeriodsNeededForUncovered = Math.ceil(Math.max(0, uncovered.length - resourceCount) / resourceCount);
+      if (remaining - 2 < minPeriodsNeededForUncovered) break;
+      if (place(2, uncovered.map(r => r.id))) remaining -= 2;
     }
-    while (remaining > 0 && place(1)) remaining--;
+    while (remaining > 0) {
+      const uncovered = missingRequiredRooms(roomPolicy, usedRoomIds);
+      if (!place(1, uncovered.map(r => r.id))) break;
+      remaining--;
+    }
+    const stillMissing = missingRequiredRooms(roomPolicy, usedRoomIds);
+    if (remaining === 0 && stillMissing.length > 0) {
+      report(
+        stillMissing.length,
+        `จัดไม่ครบห้องที่บังคับใช้: ${stillMissing.map(r => r.name).join(", ")}`,
+      );
+      return;
+    }
     report(remaining, [...blocked].sort().join(" / ") || "ไม่มีคาบสอนให้จัด");
   }
 
@@ -393,8 +482,10 @@ export async function saveAllSchedules(plan: PendingPlan<AssignmentMap>, db = pr
       const ids = groupIdsFor(row);
       const { dayOfWeek: day, periodId, roomId, teacherId } = row;
       const subject = state.subjectById.get(row.subjectId);
+      const roomPolicy = subject ? state.subjectRoomPolicy(subject) : undefined;
       if (!subject || subject.subjectType === "INTERNSHIP" || !ids.every((id) => state.requirements.get(id)?.has(row.subjectId) && state.eligible(id, subject) && state.groupFree(id, day, periodId)) ||
         !state.roomFree(roomId, day, periodId) ||
+        !roomPolicy || roomPolicy.conflicts.length > 0 || !roomPolicy.allowedRoomIds.has(roomId) ||
         (row.pairedMode !== undefined && (!subject.isCommon || subject.pairedMode !== row.pairedMode || teacherId === undefined)) ||
         (row.sharedGroupId !== undefined && row.pairedMode !== "SHARED_ROOM") ||
         (teacherId === undefined && subject.teacherSubjects.length > 0) ||

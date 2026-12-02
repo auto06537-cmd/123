@@ -34,7 +34,7 @@ function lesson(group, periodId, linked = [], teacherId = 1) {
 function fixture(schedules, classGroups = groups, subjects = [subject]) {
   let scheduleReads = 0;
   const bindings = {
-    URL, ...helpers, ...requirements, ...require("../../../lib/school-calendar.ts"), ...require("../../../lib/term-scope.ts"),
+    URL, ...helpers, ...requirements, ...require("../../../lib/room-rules.ts"), ...require("../../../lib/school-calendar.ts"), ...require("../../../lib/term-scope.ts"),
     denyUnlessAdmin: async () => null,
     NextResponse: { json: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
     prisma: {

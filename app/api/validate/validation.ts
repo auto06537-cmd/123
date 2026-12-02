@@ -1,9 +1,12 @@
 import { isSubjectEligible, subjectYearMismatch, pairedRequirementMismatch, requiredPeriodsByGroup } from "@/lib/group-subject-requirements";
+import { checkRoomAllowedForSubject, evaluateSubjectRoomPolicy, missingRequiredRooms, type RoomRuleRow } from "@/lib/room-rules";
 import { internshipNeedsPolicy, isWeeklyClosed, noClassroomTimetable } from "@/lib/school-calendar";
 import type { WorkspaceQueries } from "@/lib/workspace-prisma";
 import { scheduleInclude } from "../schedules/data";
 
 type ValidationQueries = Pick<WorkspaceQueries, "schedule" | "subject" | "classGroup" | "period" | "lockedSlot"> & {
+  room?: WorkspaceQueries["room"];
+  subjectRoomRule?: WorkspaceQueries["subjectRoomRule"];
   subjectOffering?: WorkspaceQueries["subjectOffering"];
 };
 type PublicationBlocker = "EMPTY_TIMETABLE" | "VALIDATION_ERRORS" | "MISSING_PERIODS";
@@ -12,7 +15,7 @@ interface Issue {
   type: "error" | "warning";
   message: string;
   detail?: string;
-  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH" | "SUBJECT_YEAR_MISMATCH" | "GROUP_CALENDAR_CONFLICT" | "INTERNSHIP_POLICY_REQUIRED";
+  code?: "GROUP_CONFLICT" | "MISSING_PERIODS" | "PAIRED_REQUIREMENT_MISMATCH" | "SUBJECT_YEAR_MISMATCH" | "GROUP_CALENDAR_CONFLICT" | "INTERNSHIP_POLICY_REQUIRED" | "ROOM_RULE_VIOLATION" | "ROOM_RULE_CONFLICT";
   groupId?: number;
   subjectId?: number;
   scheduledPeriods?: number;
@@ -75,7 +78,97 @@ export async function validateTimetable(prisma: ValidationQueries, classGroupId?
     return null;
   }
 
-  // ========== 1. ตรวจห้องเรียนชนกัน ==========
+  let allRooms: Array<{ id: number; name: string; capacity?: number }> = [];
+  if (prisma.room) {
+    try {
+      allRooms = await prisma.room.findMany({ orderBy: { id: "asc" }, select: { id: true, name: true, capacity: true } });
+    } catch {
+      allRooms = [];
+    }
+  }
+  if (allRooms.length === 0) {
+    const seenRooms = new Map<number, { id: number; name: string; capacity?: number }>();
+    for (const s of schedules) {
+      if (s.room) seenRooms.set(s.room.id, { id: s.room.id, name: s.room.name, capacity: s.room.capacity });
+    }
+    allRooms = [...seenRooms.values()];
+  }
+  let roomRules: RoomRuleRow[] = [];
+  if (prisma.subjectRoomRule) {
+    try {
+      roomRules = await prisma.subjectRoomRule.findMany({
+        select: { ownerType: true, mode: true, subjectId: true, roomId: true },
+      });
+    } catch {
+      roomRules = [];
+    }
+  }
+
+  // ========== 1. ตรวจห้องเรียนชนกัน และกฎล็อกห้อง ==========
+  if (roomRules.length > 0) {
+    const reportedConflictSubjects = new Set<number>();
+    for (const s of schedules) {
+      if (!hasSelectedGroup([s])) continue;
+      const roomCheck = checkRoomAllowedForSubject(s.subject, s.room, allRooms, roomRules);
+      if (!roomCheck.allowed) {
+        if (roomCheck.code === "ROOM_RULE_CONFLICT") {
+          if (reportedConflictSubjects.has(s.subjectId)) continue;
+          reportedConflictSubjects.add(s.subjectId);
+        }
+        issues.push({
+          type: "error",
+          code: roomCheck.code === "ROOM_RULE_CONFLICT" ? "ROOM_RULE_CONFLICT" : "ROOM_RULE_VIOLATION",
+          subjectId: s.subjectId,
+          message: roomCheck.reason ?? `ห้องเรียน "${s.room.name}" ไม่ตรงตามกฎล็อกห้องของวิชา "${s.subject.name}"`,
+          detail: `วันที่ ${s.dayOfWeek} คาบ ${s.period.periodNo} — กลุ่ม ${groupNames(s)}`,
+        });
+      }
+    }
+
+    for (const group of classGroups) {
+      if (noClassroomTimetable(group)) continue;
+      const groupSchedules = schedules.filter(s => belongsTo(s, group.id));
+      for (const subject of subjects) {
+        const policy = evaluateSubjectRoomPolicy(subject, allRooms, roomRules);
+        const subjSchedules = groupSchedules.filter(s => s.subjectId === subject.id);
+        if (subjSchedules.length === 0) continue;
+        if (policy.conflicts.length > 0) {
+          if (!reportedConflictSubjects.has(subject.id)) {
+            reportedConflictSubjects.add(subject.id);
+            issues.push({
+              type: "error",
+              code: "ROOM_RULE_CONFLICT",
+              groupId: group.id,
+              subjectId: subject.id,
+              message: policy.conflicts[0],
+              detail: `กลุ่ม ${group.name}`,
+            });
+          }
+          continue;
+        }
+        if (policy.requiredRooms.length > 0) {
+          let relevantSchedules = subjSchedules;
+          if (subject.isCommon && subject.pairedMode === "SEPARATE_ROOMS" && group.pairKey) {
+            const mate = allGroups.find(g => g.id !== group.id && g.year === group.year && g.pairKey === group.pairKey);
+            if (mate) {
+              relevantSchedules = schedules.filter(s => s.subjectId === subject.id && (belongsTo(s, group.id) || belongsTo(s, mate.id)));
+            }
+          }
+          const used = new Set(relevantSchedules.map(s => s.roomId));
+          const missing = missingRequiredRooms(policy, used);
+          if (missing.length > 0) {
+            issues.push({
+              type: "error",
+              code: "ROOM_RULE_VIOLATION",
+              groupId: group.id,
+              subjectId: subject.id,
+              message: `กลุ่ม ${group.name} วิชา "${subject.name}" ยังไม่ได้ใช้ห้องที่บังคับ (${missing.map(r => r.name).join(", ")})`,
+            });
+          }
+        }
+      }
+    }
+  }
   const roomSlotMap = new Map<string, typeof schedules[0][]>();
   for (const s of schedules) {
     const key = `${s.dayOfWeek}-${s.periodId}-${s.roomId}`;

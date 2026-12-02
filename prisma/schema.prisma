@@ -24,6 +24,7 @@ model Subject {
   groupRequirements ClassGroupSubject[]
   eligibleYears SubjectYear[]
   offerings     SubjectOffering[]
+  roomRules     SubjectRoomRule[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, code])
@@ -37,6 +38,7 @@ model Room {
   capacity  Int        @default(40)
   createdAt DateTime   @default(now())
   schedules Schedule[]
+  roomRules SubjectRoomRule[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, name])
@@ -273,6 +275,7 @@ model Workspace {
   lockedSlots LockedSlot[]
   classGroupSubjects ClassGroupSubject[]
   subjectYears SubjectYear[]
+  subjectRoomRules SubjectRoomRule[]
   scheduleVersions ScheduleVersion[]
   scheduleVersionEntries ScheduleVersionEntry[]
   scheduleVersionEntryGroups ScheduleVersionEntryGroup[]
@@ -553,4 +556,24 @@ model TermPublication {
 
   @@id([workspaceId, termId])
   @@unique([workspaceId, versionId])
+}
+
+// กฎล็อกห้องตามรายวิชา/ห้องเรียน (ผูกกับชุดงาน ใช้ได้ทุกภาคเรียนในชุดงานเดียวกัน)
+// ownerType: "SUBJECT" (mode: "ANY_OF" | "ALL_OF") หรือ "ROOM" (mode: "ALLOW_ANY" | "REQUIRE_ALL")
+model SubjectRoomRule {
+  id          Int      @id @default(autoincrement())
+  workspaceId Int      @default(1)
+  ownerType   String
+  mode        String
+  subjectId   Int
+  roomId      Int
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  subject   Subject   @relation(fields: [workspaceId, subjectId], references: [workspaceId, id], onDelete: Cascade)
+  room      Room      @relation(fields: [workspaceId, roomId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, ownerType, subjectId, roomId])
+  @@index([workspaceId, ownerType, subjectId])
+  @@index([workspaceId, ownerType, roomId])
 }

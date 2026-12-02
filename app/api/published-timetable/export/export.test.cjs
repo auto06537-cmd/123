@@ -172,9 +172,11 @@ async function setupHarness(t) {
   const reqJson = transpile("lib/request-json.ts", {});
   const schedData = transpile("app/api/schedules/data.ts", {});
   const groupReqs = transpile("lib/group-subject-requirements.ts", {});
+  const roomRules = transpile("lib/room-rules.ts", {});
   const schoolCal = transpile("lib/school-calendar.ts", {});
   const validation = transpile("app/api/validate/validation.ts", {
     "@/lib/group-subject-requirements": groupReqs,
+    "@/lib/room-rules": roomRules,
     "@/lib/school-calendar": schoolCal,
     "../schedules/data": schedData,
   });

@@ -23,6 +23,8 @@ const migrations = [
   "20261130_email_password_registration",
   "20261201_phase6_publication",
   "20261202_academic_terms_and_offerings",
+  "20261203_schedule_version_term_fk",
+  "20261204_subject_room_rules",
 ];
 
 function applyMigration(db, name) {

@@ -2,6 +2,12 @@ import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { isWeeklyClosed, noClassroomTimetable } from "./school-calendar";
 import { createDraftVersionInTx, type PublicationActor } from "./publication";
+import {
+  checkRoomAllowedForSubject,
+  evaluateSubjectRoomPolicy,
+  missingRequiredRooms,
+  type RoomRuleRow,
+} from "./room-rules";
 
 type TxClient = Prisma.TransactionClient;
 
@@ -62,6 +68,8 @@ export type ReplanConflictCode =
   | "GROUP_MAX_END_PERIOD"
   | "LOCKED_SLOT_CONFLICT"
   | "ROOM_CONFLICT"
+  | "ROOM_RULE_VIOLATION"
+  | "ROOM_RULE_CONFLICT"
   | "GROUP_CONFLICT"
   | "TEACHER_CONFLICT"
   | "TEACHER_BUSY"
@@ -125,6 +133,7 @@ type LoadedWorkspaceState = {
   nonLunchPeriods: Array<{ id: number; periodNo: number; startTime: string; endTime: string; isLunch: boolean }>;
   roomById: Map<number, { id: number; name: string; capacity: number }>;
   rooms: Array<{ id: number; name: string; capacity: number }>;
+  roomRules: RoomRuleRow[];
   teacherById: Map<number, { id: number; code: string; name: string; maxPeriodsPerDay: number }>;
   teacherBusySet: Set<string>;
   lockedSlotByKey: Map<string, { label: string }>;
@@ -142,7 +151,7 @@ type LoadedWorkspaceState = {
 };
 
 async function loadWorkspaceState(tx: TxClient, workspaceId: number, termId: number | null): Promise<LoadedWorkspaceState> {
-  const [schedulesRaw, groups, periods, rooms, teachers, teacherBusy, lockedSlots, subjects, groupReqs, activePub] =
+  const [schedulesRaw, groups, periods, rooms, roomRules, teachers, teacherBusy, lockedSlots, subjects, groupReqs, activePub] =
     await Promise.all([
       tx.schedule.findMany({
         where: { workspaceId, termId },
@@ -171,6 +180,11 @@ async function loadWorkspaceState(tx: TxClient, workspaceId: number, termId: num
         where: { workspaceId },
         orderBy: { id: "asc" },
         select: { id: true, name: true, capacity: true },
+      }),
+      tx.subjectRoomRule.findMany({
+        where: { workspaceId },
+        orderBy: [{ ownerType: "asc" }, { subjectId: "asc" }, { roomId: "asc" }],
+        select: { ownerType: true, mode: true, subjectId: true, roomId: true },
       }),
       tx.teacher.findMany({
         where: { workspaceId },
@@ -239,7 +253,8 @@ async function loadWorkspaceState(tx: TxClient, workspaceId: number, termId: num
     ]),
     groups: groups.map(g => [g.id, g.year, g.pairKey, g.closedWeekdays, g.internshipMode, g.maxEndPeriod]),
     periods: periods.map(p => [p.id, p.periodNo, p.startTime, p.endTime, p.isLunch]),
-    rooms: rooms.map(r => [r.id, r.name]),
+    rooms: rooms.map(r => [r.id, r.name, r.capacity]),
+    roomRules: roomRules.map(r => [r.ownerType, r.mode, r.subjectId, r.roomId]),
     teachers: teachers.map(t => [t.id, t.maxPeriodsPerDay]),
     teacherBusy: teacherBusy.map(b => [b.teacherId, b.dayOfWeek, b.periodId]),
     lockedSlots: lockedSlots.map(l => [l.classGroupId, l.dayOfWeek, l.periodId]),
@@ -261,6 +276,7 @@ async function loadWorkspaceState(tx: TxClient, workspaceId: number, termId: num
     nonLunchPeriods: periods.filter(p => !p.isLunch),
     roomById: new Map(rooms.map(r => [r.id, r])),
     rooms,
+    roomRules,
     teacherById: new Map(teachers.map(t => [t.id, t])),
     teacherBusySet,
     lockedSlotByKey,
@@ -396,6 +412,18 @@ function evaluateMoveBatch(
       });
     }
 
+    if (subject) {
+      const roomCheck = checkRoomAllowedForSubject(subject, room, state.rooms, state.roomRules);
+      if (!roomCheck.allowed) {
+        conflicts.push({
+          code: roomCheck.code === "ROOM_RULE_CONFLICT" ? "ROOM_RULE_CONFLICT" : "ROOM_RULE_VIOLATION",
+          scheduleId: existing.id,
+          message: roomCheck.reason ?? `ห้อง "${room.name}" ไม่ตรงตามกฎล็อกห้องของวิชา "${subject.name}"`,
+          detail: `${DAY_NAMES[move.dayOfWeek]} คาบ ${period.periodNo} · ห้อง ${room.name}`,
+        });
+      }
+    }
+
     for (const gid of existing.groupIds) {
       const group = state.groupById.get(gid);
       if (!group) continue;
@@ -515,6 +543,27 @@ function evaluateMoveBatch(
             code: "TEACHER_DAILY_LIMIT",
             scheduleId: moved.id,
             message: `ครู "${teacher.name}" สอนเกินเพดานรายวัน (${dayLoad}/${teacher.maxPeriodsPerDay} คาบใน${DAY_NAMES[moved.dayOfWeek]})`,
+          });
+        }
+      }
+    }
+
+    const movedSubject = state.subjectById.get(moved.subjectId);
+    if (movedSubject) {
+      const policy = evaluateSubjectRoomPolicy(movedSubject, state.rooms, state.roomRules);
+      if (policy.requiredRooms.length > 0 && policy.conflicts.length === 0) {
+        const usedAfter = new Set(
+          resulting
+            .filter(s => s.subjectId === moved.subjectId && s.groupIds.some(gid => moved.groupIds.includes(gid)))
+            .map(s => s.roomId),
+        );
+        const missingAfter = missingRequiredRooms(policy, usedAfter);
+        if (missingAfter.length > 0) {
+          addConflictOnce(`room-required:${moved.subjectId}:${moved.groupIds.join(",")}`, {
+            code: "ROOM_RULE_VIOLATION",
+            scheduleId: moved.id,
+            message: `การย้ายนี้ทำให้วิชา "${movedSubject.name}" ไม่ได้ใช้ห้องที่บังคับ (${missingAfter.map(r => r.name).join(", ")})`,
+            detail: slotDetail,
           });
         }
       }

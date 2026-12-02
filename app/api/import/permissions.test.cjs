@@ -148,6 +148,7 @@ async function setupHarness(t) {
   const reqJson = transpile("lib/request-json.ts", {});
   const schedData = transpile("app/api/schedules/data.ts", {});
   const groupReqs = transpile("lib/group-subject-requirements.ts", {});
+  const roomRules = transpile("lib/room-rules.ts", {});
   const schoolCal = transpile("lib/school-calendar.ts", {});
   const seedLib = transpile("lib/schedule-seed.ts", {});
   const periodTime = transpile("lib/period-time.ts", {});
@@ -162,6 +163,7 @@ async function setupHarness(t) {
     "./schedule-seed": seedLib,
     "./workspace-prisma": wp,
     "./group-subject-requirements": groupReqs,
+    "./room-rules": roomRules,
   });
 
   const wsExports = {};
