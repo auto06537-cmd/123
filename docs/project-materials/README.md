@@ -8,6 +8,9 @@
 - `documents/Slide-Guidance-Latest.docx` — แนวทางทำสไลด์ความก้าวหน้าชิ้นงานฉบับล่าสุด (จัดทำจากสาย 29 models)
 - `documents/Data-Dictionary.docx` — คำอธิบายข้อมูลและตาราง (จัดทำจากสาย 29 models)
 - `documents/Web-Usage-Guide.docx` — คู่มือการใช้งานเว็บ
+- `documents/API-Endpoint-Inventory.docx` — รายการและรายละเอียด API Endpoints ของระบบ
+- `documents/Feature-Permissions-Matrix.docx` — ตารางสิทธิ์การใช้งานตามบทบาทและฟีเจอร์
+- `documents/Testing-and-Operations-Plan.docx` — แผนการทดสอบและการปฏิบัติการ/ติดตั้งระบบ
 - `diagrams/DFD-project.png`, `Sitemap-project.png`, `Use-Case-project.png` — แผนภาพระบบ
 - `diagrams/ERD-dbdiagram-original.html` และ `ERD-original.png` — ERD ต้นฉบับจาก Desktop (30 ตาราง รวม `SubjectRoomRule`) เพื่อใช้อ้างอิง
 - `slides/Progress-Slides-New.pptx` — สไลด์แก้ไขได้ มี Speaker Notes (**ภาพความคืบหน้าจาก branch 29 models**)
