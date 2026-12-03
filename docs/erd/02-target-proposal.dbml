@@ -1,0 +1,335 @@
+// ER Diagram: โครงสร้างเป้าหมายฉบับปรับปรุง (ข้อเสนอ ยังไม่ใช่ Schema ที่อนุมัติ)
+// FK ที่ nullable ใช้ความสัมพันธ์ optional ด้วย >? ตามไวยากรณ์ DBML
+
+Enum WorkspaceRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+Enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+Enum SubjectType {
+  REGULAR
+  INTERNSHIP
+}
+
+Enum ImportStatus {
+  PREVIEW
+  CONFIRMED
+  FAILED
+}
+
+Enum IssueSeverity {
+  ERROR
+  WARNING
+}
+
+Table UserAccount [note: 'บัญชีในแอปที่ยืนยันตัวตนผ่าน Google; Google login ไม่ได้ให้สิทธิ์ workspace โดยอัตโนมัติ'] {
+  id int [pk, increment]
+  googleSubject varchar [unique, not null, note: 'ค่า sub ที่เสถียรจาก Google OIDC; ใช้ผูก identity ไม่ใช้ email เป็น identity หลัก']
+  email varchar [unique, not null, note: 'เก็บแบบ lowercase เสมอ']
+  displayName varchar
+  createdAt datetime [not null]
+}
+
+Table Workspace [note: 'ชุดงานจัดตารางหนึ่งชุด; ผู้ใช้สร้างหลายชุดได้ ข้อมูลแต่ละชุดแยกขอบเขตกัน'] {
+  id int [pk, increment]
+  name varchar [not null]
+  createdBy int [not null, note: 'ผู้สร้าง; สิทธิ์เจ้าของเก็บใน WorkspaceMember.role']
+  createdAt datetime [not null]
+  archivedAt datetime
+}
+
+Table WorkspaceMember [note: 'สิทธิ์ของบัญชีต่อชุดงาน; role ที่ยืนยันเบื้องต้นคือ ดู/แก้ไข/เจ้าของ'] {
+  workspaceId int [not null]
+  userId int [not null]
+  role WorkspaceRole [not null, note: 'OWNER, EDITOR, VIEWER; ต้องกำหนด matrix สิทธิ์ก่อน implement']
+  joinedAt datetime [not null]
+  Indexes { (workspaceId, userId) [pk] }
+}
+
+Table WorkspaceInvitation [note: 'คำเชิญเข้าชุดงานทางอีเมล ก่อนผู้รับล็อกอิน Google'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  email varchar [not null, note: 'เก็บแบบ lowercase เสมอ']
+  role WorkspaceRole [not null]
+  tokenHash varchar [unique, not null, note: 'เก็บค่า hash ของคำเชิญเท่านั้น ห้ามเก็บ token ที่ใช้กดรับโดยตรง']
+  invitedBy int [not null]
+  status InvitationStatus [not null, default: 'PENDING']
+  acceptedByUserId int [note: 'บัญชีที่กดรับคำเชิญสำเร็จ (ใน Prisma ให้เป็น nullable จนกว่าจะรับคำเชิญ)']
+  acceptedAt datetime
+  expiresAt datetime [not null]
+  createdAt datetime [not null]
+  Indexes {
+    (workspaceId, email, status)
+    (email, status)
+  }
+}
+
+Table Teacher [note: 'ข้อมูลครูใน workspace; อาจเชื่อมบัญชีผู้ใช้เพื่อเปิดดูตารางของตนหลังได้รับการยืนยัน'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  code varchar [not null]
+  name varchar [not null]
+  maxPeriodsPerDay int [not null]
+  createdAt datetime [not null]
+  Indexes {
+    (workspaceId, code) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table TeacherAccount [note: 'การจับคู่บัญชี Google กับข้อมูลครูในแต่ละ workspace; ต้องผูกโดยผู้ดูแล ไม่จับคู่จากชื่ออย่างเดียว'] {
+  workspaceId int [not null]
+  userId int [not null]
+  teacherId int [not null]
+  verifiedBy int [not null]
+  verifiedAt datetime [not null]
+  Indexes {
+    (workspaceId, userId) [pk, note: '1 บัญชีผู้ใช้ผูกกับครูได้ 1 คนต่อ 1 workspace']
+    (workspaceId, teacherId) [unique, note: 'ครู 1 คนใน workspace ผูกได้กับ 1 บัญชีผู้ใช้']
+  }
+}
+
+Table Subject [note: 'วิชาใน workspace; subjectType ระบุวิชาปกติ/ฝึกงาน ไม่อนุมานจากชื่อ'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  code varchar [not null]
+  name varchar [not null]
+  subjectType SubjectType [not null, default: 'REGULAR']
+  isCommon boolean [not null, default: false]
+  pairedMode varchar [note: 'รูปแบบการจับคู่เรียนร่วม เช่น NONE, PAIR_KEY, ALL_IN_YEAR (กำหนด enum เพิ่มเมื่อสรุปกติกา)']
+  createdAt datetime [not null]
+  Indexes {
+    (workspaceId, code) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table SubjectYear [note: 'ชั้นปีที่วิชาเปิดสอนได้ เป็น optional scope: ไม่มีแถวหมายถึงไม่จำกัดชั้นปี'] {
+  subjectId int [not null]
+  year int [not null]
+  Indexes { (subjectId, year) [pk] }
+}
+
+Table Room [note: 'ห้อง/ทรัพยากรของ workspace'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  name varchar [not null]
+  capacity int [not null]
+  Indexes {
+    (workspaceId, name) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table ClassGroup [note: 'กลุ่มเรียนของ workspace; รหัสคู่ใช้สำหรับเรียนวิชาสามัญร่วม'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  name varchar [not null]
+  year int [not null]
+  pairKey varchar [note: 'รหัสจับคู่กลุ่มเรียนร่วมในชั้นปีเดียวกัน']
+  maxEndPeriod int [note: 'เลขคาบสุดท้ายสูงสุดที่เรียนได้ (อ้างอิง Period.periodNo)']
+  Indexes {
+    (workspaceId, name) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table ClassGroupSubject [note: 'รายการวิชาที่กลุ่มนี้ต้องเรียน; ข้อมูลนำเข้า/แก้ไขโดยผู้ดูแล ไม่ได้มาจากหลักสูตรภายนอก'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  classGroupId int [not null]
+  subjectId int [not null]
+  requiredPeriods int [not null]
+  preferredBlockSize int [note: 'เป้าหมายคาบต่อเนื่อง ถ้ากติกาของรายวิชาระบุ']
+  Indexes { (classGroupId, subjectId) [unique] }
+}
+
+Table TeacherSubject [note: 'ครูที่มีคุณสมบัติสอนวิชานี้ใน workspace'] {
+  workspaceId int [not null]
+  teacherId int [not null]
+  subjectId int [not null]
+  Indexes { (teacherId, subjectId) [pk] }
+}
+
+Table Period [note: 'ช่วงเวลาที่ใช้ได้ใน workspace'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  periodNo int [not null]
+  startTime varchar [not null, note: 'รูปแบบ HH:mm (24 ชม.)']
+  endTime varchar [not null, note: 'รูปแบบ HH:mm (24 ชม.)']
+  isLunch boolean [not null, default: false]
+  Indexes {
+    (workspaceId, periodNo) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table TeacherBusy [note: 'เวลาที่ครูไม่ว่าง'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  teacherId int [not null]
+  dayOfWeek int [not null, note: '1=จันทร์ ... 7=อาทิตย์']
+  periodId int [not null]
+  reason varchar
+  Indexes { (teacherId, dayOfWeek, periodId) [unique] }
+}
+
+Table LockedSlot [note: 'คาบที่ล็อก/กิจกรรมเฉพาะกลุ่มใน workspace'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  classGroupId int [not null]
+  subjectId int
+  dayOfWeek int [not null, note: '1=จันทร์ ... 7=อาทิตย์']
+  periodId int [not null]
+  label varchar [not null]
+  Indexes { (classGroupId, dayOfWeek, periodId) [unique] }
+}
+
+Table ScheduleVersion [note: 'ฉบับตาราง; อนุมานสถานะ: publishedAt ว่างคือ DRAFT, WorkspacePublication ชี้ถึงคือ PUBLISHED, เคย publish แต่ไม่มี pointer คือ ARCHIVED; rollback เริ่มเป็น DRAFT ใหม่'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  versionNo int [not null]
+  createdBy int [not null]
+  createdAt datetime [not null]
+  publishedBy int [note: 'ผู้เผยแพร่ (ใน Prisma ให้เป็น nullable จนกว่าจะ publish)']
+  publishedAt datetime [note: 'เวลา publish ครั้งแรก; ว่างก่อน publish']
+  basedOnVersionId int [note: 'ฉบับต้นทางของการแก้ตามลำดับ revision']
+  restoredFromVersionId int [note: 'ฉบับเก่าที่คัดลอกข้อมูลมาเมื่อทำ rollback; ไม่แก้ทับฉบับเก่า']
+  changeSummary varchar
+  Indexes {
+    (workspaceId, versionNo) [unique]
+    (workspaceId, id) [unique]
+  }
+}
+
+Table WorkspacePublication [note: 'แหล่งอ้างอิงเดียวของฉบับที่เผยแพร่ปัจจุบัน; ก่อน publish ครั้งแรกอาจไม่มีแถว และมีได้ไม่เกินหนึ่งแถวต่อ workspace'] {
+  workspaceId int [pk]
+  versionId int [not null, unique, note: 'version ปัจจุบันของ workspace เดียวกัน; สถานะ PUBLISHED อนุมานจาก pointer นี้']
+  Indexes {
+    (workspaceId, versionId) [unique]
+  }
+}
+
+Table Schedule [note: 'คาบเรียนใน snapshot ของ version; ห้ามแก้ทับ version ที่เผยแพร่แล้ว การย้อนกลับคัดลอกเป็น version ใหม่; การชนของกลุ่มเรียนผ่าน ScheduleGroup ให้ตรวจและบันทึกแบบ transaction'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  versionId int [not null]
+  subjectId int [not null]
+  roomId int [not null]
+  teacherId int
+  dayOfWeek int [not null, note: '1=จันทร์ ... 7=อาทิตย์']
+  periodId int [not null]
+  isLocked boolean [not null, default: false]
+  Indexes {
+    (workspaceId, id) [unique]
+    (versionId, roomId, dayOfWeek, periodId) [unique, note: 'กันห้องซ้อนในคาบเดียวกันของ version เดียวกัน']
+    (versionId, teacherId, dayOfWeek, periodId) [unique, note: 'กันครูสอนซ้อนในคาบเดียวกันของ version เดียวกัน']
+  }
+}
+
+Table ScheduleGroup [note: 'กลุ่มเรียนทั้งหมดที่เข้าเรียนในคาบนี้ (รองรับทั้งเรียนเดี่ยว 1 แถว และเรียนร่วมหลายกลุ่มหลายแถว; ตรวจ/บันทึกการชนแบบ transaction)'] {
+  workspaceId int [not null]
+  scheduleId int [not null]
+  classGroupId int [not null]
+  Indexes { (scheduleId, classGroupId) [pk] }
+}
+
+Table ImportBatch [note: 'รอบนำเข้า Excel พร้อมสถานะ preview/confirmed/failed'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  uploadedBy int [not null]
+  templateVersion varchar [not null]
+  status ImportStatus [not null, default: 'PREVIEW']
+  targetVersionId int [note: 'version ที่สร้างหรืออัปเดตเมื่อ confirm สำเร็จ (ถ้ามี)']
+  createdAt datetime [not null]
+  confirmedAt datetime
+}
+
+Table ImportIssue [note: 'ข้อผิดพลาด/คำเตือนที่ชี้ชีต แถว และคอลัมน์ของ Excel'] {
+  id int [pk, increment]
+  importBatchId int [not null]
+  sheetName varchar
+  rowNo int
+  columnName varchar
+  severity IssueSeverity [not null]
+  message varchar [not null]
+}
+
+Table AuditEvent [note: 'ประวัติการกระทำของผู้ใช้ใน workspace'] {
+  id int [pk, increment]
+  workspaceId int [not null]
+  actorUserId int [note: 'nullable เผื่อกรณี system/background job']
+  action varchar [not null]
+  entityType varchar [not null]
+  entityId varchar
+  createdAt datetime [not null]
+  details varchar
+  Indexes { (workspaceId, createdAt) }
+}
+
+// --- Core & Identity ---
+Ref: Workspace.createdBy > UserAccount.id
+Ref: WorkspaceMember.workspaceId > Workspace.id
+Ref: WorkspaceMember.userId > UserAccount.id
+Ref: WorkspaceInvitation.workspaceId > Workspace.id
+Ref: WorkspaceInvitation.invitedBy > UserAccount.id
+Ref: WorkspaceInvitation.acceptedByUserId >? UserAccount.id
+Ref: WorkspaceInvitation.acceptedByUserId > UserAccount.id
+
+// --- Teacher & Linking (Scoped by Workspace) ---
+Ref: Teacher.workspaceId > Workspace.id
+Ref: WorkspaceMember.(workspaceId, userId) - TeacherAccount.(workspaceId, userId)
+Ref: Teacher.(workspaceId, id) - TeacherAccount.(workspaceId, teacherId)
+Ref: TeacherAccount.verifiedBy > UserAccount.id
+
+// --- Master Data (Scoped by Workspace) ---
+Ref: Subject.workspaceId > Workspace.id
+Ref: SubjectYear.subjectId > Subject.id
+Ref: Room.workspaceId > Workspace.id
+Ref: ClassGroup.workspaceId > Workspace.id
+Ref: Period.workspaceId > Workspace.id
+
+Ref: ClassGroupSubject.(workspaceId, classGroupId) > ClassGroup.(workspaceId, id)
+Ref: ClassGroupSubject.(workspaceId, subjectId) > Subject.(workspaceId, id)
+Ref: TeacherSubject.(workspaceId, teacherId) > Teacher.(workspaceId, id)
+Ref: TeacherSubject.(workspaceId, subjectId) > Subject.(workspaceId, id)
+Ref: TeacherBusy.(workspaceId, teacherId) > Teacher.(workspaceId, id)
+Ref: TeacherBusy.(workspaceId, periodId) > Period.(workspaceId, id)
+Ref: LockedSlot.(workspaceId, classGroupId) > ClassGroup.(workspaceId, id)
+Ref: LockedSlot.(workspaceId, subjectId) >? Subject.(workspaceId, id)
+Ref: LockedSlot.(workspaceId, periodId) > Period.(workspaceId, id)
+
+// --- Versioning & Publication ---
+Ref: ScheduleVersion.workspaceId > Workspace.id
+Ref: ScheduleVersion.createdBy > UserAccount.id
+Ref: ScheduleVersion.publishedBy >? UserAccount.id
+Ref: ScheduleVersion.publishedBy > UserAccount.id
+Ref: ScheduleVersion.(workspaceId, basedOnVersionId) >? ScheduleVersion.(workspaceId, id)
+Ref: ScheduleVersion.(workspaceId, restoredFromVersionId) >? ScheduleVersion.(workspaceId, id)
+Ref: Workspace.id - WorkspacePublication.workspaceId
+Ref: ScheduleVersion.(workspaceId, id) - WorkspacePublication.(workspaceId, versionId)
+
+// --- Schedule Snapshot ---
+Ref: Schedule.(workspaceId, versionId) > ScheduleVersion.(workspaceId, id)
+Ref: Schedule.(workspaceId, subjectId) > Subject.(workspaceId, id)
+Ref: Schedule.(workspaceId, roomId) > Room.(workspaceId, id)
+Ref: Schedule.(workspaceId, teacherId) >? Teacher.(workspaceId, id)
+Ref: Schedule.(workspaceId, periodId) > Period.(workspaceId, id)
+Ref: ScheduleGroup.(workspaceId, scheduleId) > Schedule.(workspaceId, id)
+Ref: ScheduleGroup.(workspaceId, classGroupId) > ClassGroup.(workspaceId, id)
+
+// --- Import & Audit ---
+Ref: ImportBatch.workspaceId > Workspace.id
+Ref: ImportBatch.uploadedBy > UserAccount.id
+Ref: ImportBatch.(workspaceId, targetVersionId) >? ScheduleVersion.(workspaceId, id)
+Ref: ImportIssue.importBatchId > ImportBatch.id
+Ref: AuditEvent.workspaceId > Workspace.id
+Ref: AuditEvent.actorUserId >? UserAccount.id

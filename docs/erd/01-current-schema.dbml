@@ -1,0 +1,134 @@
+// ER Diagram: ฐานข้อมูลปัจจุบัน
+// สร้างจาก prisma/schema.prisma ที่ HEAD 05884eb เมื่อ 28 พ.ย. 2569
+// ชื่อ Table/Column คงตาม Prisma เพื่อให้เทียบ Source Code ได้ ส่วน Note เป็นภาษาไทย
+// แสดงโครงสร้างที่มีจริง ไม่รวมข้อเสนอ Workspace/Google login/Publish versions
+
+Table Subject [note: 'รายวิชา: จำนวนคาบต่อสัปดาห์และชนิดวิชาสามัญ; ยังไม่มีชั้นปีที่เปิดสอนหรือรายการวิชาที่ต้องเรียนรายกลุ่ม'] {
+  id int [pk, increment, note: 'รหัสรายวิชาในระบบ']
+  code varchar [unique, not null, note: 'รหัสวิชา']
+  name varchar [not null, note: 'ชื่อวิชา']
+  periodsPerWeek int [not null, note: 'จำนวนคาบต่อสัปดาห์']
+  isCommon boolean [not null, default: false, note: 'เป็นวิชาสามัญที่อาจเรียนร่วม']
+  pairedMode varchar [note: 'รูปแบบเรียนร่วม: SHARED_ROOM หรือ SEPARATE_ROOMS; เลือกได้เมื่อเป็นวิชาสามัญ']
+  createdAt datetime [not null, default: `now()`]
+}
+
+Table Room [note: 'ห้องเรียน/ทรัพยากรที่ใช้สอน'] {
+  id int [pk, increment]
+  name varchar [unique, not null, note: 'ชื่อห้อง']
+  capacity int [not null, default: 40, note: 'ความจุ']
+  createdAt datetime [not null, default: `now()`]
+}
+
+Table ClassGroup [note: 'กลุ่มเรียน เช่น ปวช.1/1; pairKey ใช้จับคู่เรียนวิชาสามัญ'] {
+  id int [pk, increment]
+  name varchar [unique, not null, note: 'ชื่อกลุ่มเรียน']
+  year int [not null, default: 1, note: 'ชั้นปี']
+  pairKey varchar [note: 'รหัสกลุ่มคู่เรียนร่วม']
+  maxEndPeriod int [note: 'คาบสุดท้ายที่กลุ่มเรียนได้']
+  createdAt datetime [not null, default: `now()`]
+}
+
+Table Period [note: 'ช่วงคาบเรียนประจำวัน; วันทำการกำหนดใน logic ปัจจุบัน'] {
+  id int [pk, increment]
+  periodNo int [unique, not null, note: 'ลำดับคาบ']
+  startTime varchar [not null, note: 'เวลาเริ่ม']
+  endTime varchar [not null, note: 'เวลาสิ้นสุด']
+  isLunch boolean [not null, default: false, note: 'เป็นคาบพักกลางวัน']
+}
+
+Table Teacher [note: 'ข้อมูลครูและเพดานคาบสอนต่อวัน'] {
+  id int [pk, increment]
+  code varchar [unique, not null, note: 'รหัสครู']
+  name varchar [not null, note: 'ชื่อครู']
+  maxPeriodsPerDay int [not null, default: 4, note: 'จำนวนคาบสอนสูงสุดต่อวัน']
+  createdAt datetime [not null, default: `now()`]
+}
+
+Table TeacherSubject [note: 'ตารางเชื่อมครูกับวิชาที่สอนได้; unique ต่อคู่ครู/วิชา'] {
+  id int [pk, increment]
+  teacherId int [not null]
+  subjectId int [not null]
+  Indexes { (teacherId, subjectId) [unique] }
+}
+
+Table TeacherBusy [note: 'ช่วงวันที่/คาบที่ครูไม่ว่าง'] {
+  id int [pk, increment]
+  teacherId int [not null]
+  dayOfWeek int [not null, note: '1=จันทร์ ถึง 5=ศุกร์']
+  periodId int [not null]
+  reason varchar [note: 'เหตุผลที่ไม่ว่าง']
+  Indexes { (teacherId, dayOfWeek, periodId) [unique] }
+}
+
+Table Schedule [note: 'รายการคาบเรียน; ตารางร่วมเก็บกลุ่มหลักใน classGroupId และกลุ่มเพิ่มเติมใน ScheduleGroup'] {
+  id int [pk, increment]
+  dayOfWeek int [not null]
+  isLocked boolean [not null, default: false]
+  classGroupId int [not null]
+  subjectId int [not null]
+  roomId int [not null]
+  periodId int [not null]
+  teacherId int [note: 'ครูผู้สอน; nullable ใน schema ปัจจุบัน']
+  createdAt datetime [not null, default: `now()`]
+  Indexes {
+    (id, dayOfWeek, periodId) [unique]
+    (dayOfWeek, roomId, periodId) [unique]
+    (dayOfWeek, classGroupId, periodId) [unique]
+  }
+}
+
+Table ScheduleGroup [note: 'สมาชิกกลุ่มเรียนของคาบ โดย ScheduleGroup หนึ่งแถวเชื่อมคาบกับกลุ่มหนึ่งกลุ่ม'] {
+  scheduleId int [not null]
+  classGroupId int [not null]
+  dayOfWeek int [not null]
+  periodId int [not null]
+  Indexes {
+    (scheduleId, classGroupId) [pk]
+    (dayOfWeek, classGroupId, periodId) [unique]
+  }
+}
+
+Table LockedSlot [note: 'ล็อกช่วงคาบของกลุ่มเรียน อาจผูกกับรายวิชาได้'] {
+  id int [pk, increment]
+  dayOfWeek int [not null]
+  label varchar [not null, note: 'ชื่อกิจกรรม/เหตุผลที่ล็อก']
+  classGroupId int [not null]
+  subjectId int
+  periodId int [not null]
+  Indexes { (dayOfWeek, classGroupId, periodId) [unique] }
+}
+
+Table Admin [note: 'บัญชีผู้ดูแลระบบแบบ username/password'] {
+  id int [pk, increment]
+  username varchar [unique, not null]
+  password varchar [not null, note: 'รหัสผ่านแบบ hash']
+  createdAt datetime [not null, default: `now()`]
+}
+
+Table AdminSession [note: 'Session ผู้ดูแล; เก็บ token hash ไม่เก็บ raw token'] {
+  tokenHash varchar [pk]
+  adminId int [not null]
+  createdAt datetime [not null, default: `now()`]
+  expiresAt datetime [not null]
+  Indexes {
+    (adminId) [name: 'AdminSession_adminId_idx']
+    (expiresAt) [name: 'AdminSession_expiresAt_idx']
+  }
+}
+
+Ref: TeacherSubject.teacherId > Teacher.id [delete: cascade, note: 'ครูหนึ่งคนผูกกับรายการวิชาที่สอนได้หลายวิชา']
+Ref: TeacherSubject.subjectId > Subject.id [delete: cascade, note: 'วิชาหนึ่งผูกกับครูผู้สอนได้หลายคน']
+Ref: TeacherBusy.teacherId > Teacher.id [delete: cascade, note: 'ครูหนึ่งคนมีช่วงไม่ว่างได้หลายช่วง']
+Ref: TeacherBusy.periodId > Period.id [note: 'ช่วงไม่ว่างอ้างอิงคาบที่มีอยู่']
+Ref: Schedule.classGroupId > ClassGroup.id [note: 'กลุ่มหลักของคาบ']
+Ref: Schedule.subjectId > Subject.id [note: 'คาบเรียนของวิชา']
+Ref: Schedule.roomId > Room.id [note: 'คาบเรียนใช้ห้องหนึ่งห้อง']
+Ref: Schedule.periodId > Period.id [note: 'คาบเรียนอ้างอิงช่วงเวลา']
+Ref: Schedule.teacherId > Teacher.id [delete: set null, note: 'ครูผู้สอนเป็นข้อมูล optional ใน schema']
+Ref: ScheduleGroup.(scheduleId, dayOfWeek, periodId) > Schedule.(id, dayOfWeek, periodId) [delete: cascade, update: cascade, note: 'สมาชิกหลายกลุ่มอ้างอิงคาบเดียวกัน']
+Ref: ScheduleGroup.classGroupId > ClassGroup.id [note: 'กลุ่มเรียนหนึ่งกลุ่มอยู่ในรายการคาบร่วมได้หลายคาบ']
+Ref: LockedSlot.classGroupId > ClassGroup.id [note: 'กลุ่มเรียนมีช่วงล็อกได้หลายช่วง']
+Ref: LockedSlot.subjectId > Subject.id [delete: set null, note: 'คาบล็อกอาจระบุวิชาหรือเป็นกิจกรรมทั่วไป']
+Ref: LockedSlot.periodId > Period.id [note: 'คาบล็อกอ้างอิงช่วงเวลา']
+Ref: AdminSession.adminId > Admin.id [delete: cascade, note: 'ผู้ดูแลหนึ่งบัญชีมี session ได้หลายรายการ']

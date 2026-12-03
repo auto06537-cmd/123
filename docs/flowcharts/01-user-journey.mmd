@@ -1,0 +1,68 @@
+flowchart TD
+    START([เริ่มต้น])
+    LOGIN[ผู้ใช้เข้าสู่ระบบด้วย Google]
+    AUTH{เข้าสู่ระบบสำเร็จหรือไม่?}
+    RETRY[ลองเข้าสู่ระบบอีกครั้ง]
+    WORKSPACE[เลือกหรือสร้างชุดงานจัดตาราง]
+    MODE[เลือกโหมดจัดตารางเรียนแบบซับซ้อน]
+    UPLOAD[/อัปโหลดไฟล์ Excel ตามแบบฟอร์ม/]
+    VALIDATE[ระบบตรวจรูปแบบและข้อมูลอ้างอิง]
+    ERRORS{พบข้อมูลผิดพลาดหรือไม่?}
+    SHOW_ERRORS[แสดงข้อผิดพลาดพร้อมชีต แถว และคอลัมน์]
+    FIX_FILE[ผู้ใช้แก้ไฟล์ Excel]
+    PREVIEW[แสดงตัวอย่างรายการที่จะเพิ่มหรือเปลี่ยน]
+    CONFIRM_IMPORT{ยืนยันนำเข้าหรือไม่?}
+    EDIT_FILE[ผู้ใช้กลับไปแก้ข้อมูลในไฟล์]
+    SAVE_IMPORT[(บันทึกข้อมูลนำเข้าทั้งชุด)]
+    COMPLETE{ข้อมูลจัดตารางครบหรือไม่?}
+    FILL_DATA[เพิ่มข้อมูลที่ขาด เช่น วิชาของแต่ละกลุ่ม ครู ห้อง และคาบ]
+    RULES[กำหนดกติกา: ชั้นปีแบบเลือกได้ ฝึกงาน วิชาเรียนร่วม คาบล็อก และวันหยุด]
+    GENERATE[ระบบสร้างตารางฉบับร่าง]
+    VALID_SCHEDULE{จัดได้ครบและไม่มีคาบชนหรือไม่?}
+    UNPLACED[แสดงวิชาที่จัดไม่ได้และสาเหตุ]
+    FIX_RULES[ผู้ใช้ปรับข้อมูลหรือกติกา]
+    REVIEW[ผู้ดูแลตรวจตารางฉบับร่าง]
+    MOVE{ต้องการย้ายคาบหรือไม่?}
+    PIN[ผู้ใช้ลากคาบและยึดคาบที่เลือกไว้]
+    REPLAN[ระบบคำนวณตารางส่วนที่ได้รับผลกระทบ]
+    FEASIBLE{จัดส่วนที่ได้รับผลกระทบได้หรือไม่?}
+    CONFLICT[แจ้งผลกระทบและคงฉบับเดิมไว้]
+    IMPACT[แสดงผลต่างก่อนและหลังการย้าย]
+    CONFIRM_MOVE{ยืนยันการย้ายหรือไม่?}
+    SAVE_DRAFT[(บันทึกฉบับร่างใหม่)]
+    PUBLISH{ผู้ดูแลยืนยันเผยแพร่หรือไม่?}
+    KEEP_DRAFT[เก็บไว้เป็นฉบับร่างเพื่อตรวจต่อ]
+    PUBLISHED[(เผยแพร่ตารางและเก็บประวัติ)]
+    TEACHER[ครูที่ได้รับสิทธิ์เข้าสู่ระบบดูตารางของตน]
+    EXPORT[/ดาวน์โหลด Excel หรือพิมพ์และบันทึก PDF/]
+    END([จบการทำงาน])
+
+    START --> LOGIN --> AUTH
+    AUTH -- ไม่สำเร็จ --> RETRY --> LOGIN
+    AUTH -- สำเร็จ --> WORKSPACE --> MODE --> UPLOAD --> VALIDATE --> ERRORS
+    ERRORS -- พบ --> SHOW_ERRORS --> FIX_FILE --> UPLOAD
+    ERRORS -- ไม่พบ --> PREVIEW --> CONFIRM_IMPORT
+    CONFIRM_IMPORT -- ไม่ยืนยัน --> EDIT_FILE --> UPLOAD
+    CONFIRM_IMPORT -- ยืนยัน --> SAVE_IMPORT --> COMPLETE
+    COMPLETE -- ยังไม่ครบ --> FILL_DATA --> COMPLETE
+    COMPLETE -- ครบ --> RULES --> GENERATE --> VALID_SCHEDULE
+    VALID_SCHEDULE -- ยังมีปัญหา --> UNPLACED --> FIX_RULES --> GENERATE
+    VALID_SCHEDULE -- ผ่าน --> REVIEW --> MOVE
+    MOVE -- ต้องการย้าย --> PIN --> REPLAN --> FEASIBLE
+    FEASIBLE -- จัดไม่ได้ --> CONFLICT --> REVIEW
+    FEASIBLE -- จัดได้ --> IMPACT --> CONFIRM_MOVE
+    CONFIRM_MOVE -- ยกเลิก --> REVIEW
+    CONFIRM_MOVE -- ยืนยัน --> SAVE_DRAFT --> PUBLISH
+    MOVE -- ไม่ย้าย --> PUBLISH
+    PUBLISH -- ยังไม่เผยแพร่ --> KEEP_DRAFT --> END
+    PUBLISH -- เผยแพร่ --> PUBLISHED --> TEACHER --> EXPORT --> END
+
+    classDef user fill:#EAF2FF,stroke:#456FA3,color:#142B45,stroke-width:1.5px
+    classDef system fill:#EAF6EC,stroke:#4C8C57,color:#17351C,stroke-width:1.5px
+    classDef decision fill:#FFF4D6,stroke:#B88918,color:#513D00,stroke-width:1.5px
+    classDef startend fill:#F1EAFE,stroke:#7353A6,color:#2E1B4B,stroke-width:1.5px
+    class START,END startend
+    class LOGIN,WORKSPACE,MODE,FIX_FILE,EDIT_FILE,FILL_DATA,FIX_RULES,REVIEW,PIN,TEACHER user
+    class VALIDATE,SHOW_ERRORS,PREVIEW,SAVE_IMPORT,RULES,GENERATE,UNPLACED,REPLAN,CONFLICT,IMPACT,SAVE_DRAFT,PUBLISHED system
+    class AUTH,ERRORS,CONFIRM_IMPORT,COMPLETE,VALID_SCHEDULE,MOVE,FEASIBLE,CONFIRM_MOVE,PUBLISH decision
+    class UPLOAD,EXPORT system
